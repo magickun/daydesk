@@ -8,6 +8,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       DAYDESK_DB: /data/daydesk.db
+      # 只用于把已有的 /data/daydesk.db 领给第一个注册的账号，不是登录密码。
       DAYDESK_TOKEN: ${DAYDESK_TOKEN:-}
       DAYDESK_PROFILE: /srv/profile/default.json
     volumes:

@@ -1,6 +1,9 @@
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app import store
 from app.main import app
 
 
@@ -9,6 +12,11 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "daydesk.db"))
     monkeypatch.setenv("DAYDESK_TOKEN", "")
     with TestClient(app) as test_client:
+        registered = test_client.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass"},
+        )
+        assert registered.status_code == 204
         yield test_client
 
 
@@ -161,12 +169,65 @@ def test_weekly_routine_repeats_on_that_weekday(client):
     assert all(item["title"] != "晨间整理" for item in column["blocks"])
 
 
-def test_token_gates_the_api(tmp_path, monkeypatch):
+def test_login_gates_the_api(tmp_path, monkeypatch):
     monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "locked.db"))
-    monkeypatch.setenv("DAYDESK_TOKEN", "secret-token")
+    monkeypatch.setenv("DAYDESK_TOKEN", "")
     with TestClient(app) as locked:
+        assert locked.get("/api/health").status_code == 200
         assert locked.get("/api/board").status_code == 401
-        assert locked.post("/api/login", json={"token": "nope"}).status_code == 401
         assert locked.get("/", follow_redirects=False).status_code == 302
-        assert locked.post("/api/login", json={"token": "secret-token"}).status_code == 204
-        assert locked.get("/api/board").status_code == 200
+        assert locked.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 401
+        assert locked.post("/api/register", json={"username": "kun", "password": "secret-pass"}).status_code == 204
+        assert locked.get("/api/board").json()["account"]["username"] == "kun"
+        assert locked.post("/api/logout").status_code == 204
+        assert locked.get("/api/board").status_code == 401
+
+
+def test_desks_stay_separate(client):
+    created = client.post("/api/todos", json={"title": "只有昆看得到"})
+    todo_id = created.json()["todos"][0]["id"]
+    switched = client.post("/api/register", json={"username": "lin", "password": "another-pass"})
+    assert switched.status_code == 204
+    body = client.get("/api/board").json()
+    assert body["account"]["username"] == "lin"
+    assert body["todos"] == []
+    missed = client.post(f"/api/todos/{todo_id}/done")
+    assert missed.status_code == 400
+    client.post("/api/login", json={"username": "kun", "password": "secret-pass"})
+    restored = client.get("/api/board").json()
+    assert restored["account"]["username"] == "kun"
+    assert restored["todos"][0]["title"] == "只有昆看得到"
+
+
+def test_first_account_claims_the_old_desk(tmp_path, monkeypatch):
+    db = tmp_path / "daydesk.db"
+    monkeypatch.setenv("DAYDESK_DB", str(db))
+    monkeypatch.setenv("DAYDESK_TOKEN", "secret-token")
+    conn = sqlite3.connect(db)
+    store._migrate(conn)
+    conn.execute(
+        """
+        INSERT INTO todos (
+          title, due_date, priority, status, goal_id, postpone_count,
+          waiting_since, source, created_at
+        ) VALUES ('原来的待办', NULL, 'normal', 'open', NULL, 0, NULL, 'manual', '2026-01-01T00:00:00+08:00')
+        """
+    )
+    conn.commit()
+    conn.close()
+    with TestClient(app) as first:
+        assert first.get("/api/auth").json() == {"claim_legacy": True, "claim_token": True}
+        refused = first.post("/api/register", json={"username": "kun", "password": "secret-pass"})
+        assert refused.status_code == 401
+        assert db.exists()
+        claimed = first.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "token": "secret-token"},
+        )
+        assert claimed.status_code == 204
+        assert first.get("/api/board").json()["todos"][0]["title"] == "原来的待办"
+        assert not db.exists()
+        assert (tmp_path / "desks" / "1.db").exists()
+        other = first.post("/api/register", json={"username": "lin", "password": "another-pass"})
+        assert other.status_code == 204
+        assert first.get("/api/board").json()["todos"] == []

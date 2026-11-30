@@ -1,8 +1,8 @@
 # Daydesk
 
-一个人的每日工作台。打开先看今天要做的三件事，而不是一堆指标。
+每个人有自己的个人工作台，账号在同一套里。打开先看今天要做的三件事，而不是一堆指标。
 
-待办、灵感、本周要交出去的结果、一周日程、日复盘和周复盘都记在这台机器的 SQLite 里。规则（超过几天提醒、顺延几次必须取舍）写在 `profile/default.json`，和内容分开。交给别人时，复制这一套程序，换他自己的服务器和域名；他的数据在他自己的 `data/` 里。设计原型不进仓库，见 [`docs/design-demos.md`](docs/design-demos.md)。
+待办、灵感、本周要交出去的结果、一周日程、日复盘和周复盘记在这个人自己的 SQLite 里，文件在 `data/desks/`。用户名、密码和登录会话在 `data/accounts.db`。规则（超过几天提醒、顺延几次必须取舍）写在 `profile/default.json`，全站共用，和内容分开。设计原型不进仓库，见 [`docs/design-demos.md`](docs/design-demos.md)。
 
 ## 本地打开
 
@@ -13,7 +13,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app.main:app --port 8000
 ```
 
-浏览器打开 http://127.0.0.1:8000/ 。
+浏览器打开 http://127.0.0.1:8000/ ，先注册一个用户名和密码。每个人注册出来的是一个空白的个人工作台。
 
 抓取框可用**输入法语音**（文字进框后点「收下」），无需服务端语音识别。
 
@@ -42,7 +42,7 @@ pytest
 
 ```bash
 git clone <仓库> ~/daydesk && cd ~/daydesk
-cp .env.example .env          # DAYDESK_TOKEN、DOMAIN（要 HTTPS 时）
+cp .env.example .env          # DOMAIN（要 HTTPS 时）。DAYDESK_TOKEN 只在领取旧数据时用，见下面「已有数据」
 docker compose up -d --build
 docker compose --profile https up -d   # 可选
 ```
@@ -58,7 +58,7 @@ docker compose --profile https up -d   # 可选
 1. 阿里云控制台开一个 **容器镜像服务 ACR** 个人版实例，创建命名空间，记下地址，例如  
    `registry.cn-hangzhou.aliyuncs.com/daydesk/daydesk:latest`
 2. 本机 `docker login --username=... registry.cn-hangzhou.aliyuncs.com`
-3. 本机 `.env`：`DAYDESK_TOKEN`、`DAYDESK_IMAGE=上面地址`
+3. 本机 `.env`：`DAYDESK_IMAGE=上面地址`。要领取旧数据时再留着原来的 `DAYDESK_TOKEN`
 4. ECS 同样 `git clone`，`.env` 与镜像地址一致；**不必在 ECS 安装构建环境**
 
 **平时改代码：**
@@ -85,8 +85,20 @@ docker compose -f compose.prod.yml --profile https up -d
 ### 共通
 
 - **HTTPS**：`.env` 里 `DOMAIN=你的域名`，`--profile https` 起 Caddy（80/443 → daydesk:8000）
-- **备份**：复制 `data/daydesk.db`
+- **备份**：复制整个 `data/`（`accounts.db` 和 `desks/`）
 - **构建镜像源**：`Dockerfile` 使用 DaoCloud Python 基础镜像 + 阿里云 pip，国内友好
+
+### 已有数据怎么接上
+
+以前整站一把口令、一个 `data/daydesk.db`。升级时这份库会变成第一个注册账号的个人工作台，不会拆进别人的库。
+
+1. 确认 `.env` 里的 `DAYDESK_TOKEN` 还是原来那把口令，并且已经传进容器（compose 里原来就有这项）。
+2. 照旧更新：`git pull && docker compose up -d --build`，或方案 B 的 `./scripts/ecs-update.sh`。旧进程会先停掉，库文件保持完整。
+3. 打开网站，点「注册一个」。用户名和密码是以后登录用的。页面会多要一次原来的口令。
+4. 进去后确认待办还在。`data/daydesk.db` 已经挪到 `data/desks/1.db`。
+5. 其他人在同一页注册，不需要口令，得到自己的空白个人工作台。设置里可以退出。
+
+口令不对时注册会被拒绝，原来的文件还在原处。领完之后 `DAYDESK_TOKEN` 可以留着，也可以从 `.env` 删掉，都不再当作登录密码。新装一台、目录里没有 `daydesk.db` 时，直接注册即可。
 
 配色、左上角的标题和备注在设置里改，会记在数据库里。天数和名额要改的话，编辑 `profile/default.json` 后重启。
 

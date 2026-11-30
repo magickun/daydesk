@@ -37,7 +37,7 @@
     }).then(function (res) {
       if (res.status === 401) {
         window.location.href = "/login";
-        throw new Error("需要口令");
+        throw new Error("请先登录");
       }
       if (res.status === 204) return null;
       return res.json().then(function (body) {
@@ -59,7 +59,7 @@
         return true;
       })
       .catch(function (err) {
-        if (err.message !== "需要口令") toast(err.message || "没能保存");
+        if (err.message !== "请先登录") toast(err.message || "没能保存");
         return false;
       });
   }
@@ -275,6 +275,10 @@
       btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-pick") === profile.theme ? "true" : "false");
     });
     try { localStorage.setItem("daydesk-theme", profile.theme || "paper"); } catch (e) {}
+    var account = document.getElementById("account-name");
+    if (account && state.account && state.account.username) {
+      account.textContent = "当前账号 " + state.account.username;
+    }
     document.getElementById("sidebar-foot").textContent = "第 " + state.clock.week + " 周";
     document.getElementById("risk-note").textContent =
       "逾期，或等待别人超过 " + state.rules.wait_nudge_days + " 天";
@@ -1052,6 +1056,12 @@
     toast("剪贴板没打开。文字在下面，可以手动复制。");
   }
 
+  document.getElementById("logout").addEventListener("click", function () {
+    fetch("/api/logout", { method: "POST" }).then(function () {
+      window.location.href = "/login";
+    });
+  });
+
   document.getElementById("name-form").addEventListener("submit", function (event) {
     event.preventDefault();
     var data = new FormData(event.target);
@@ -1126,6 +1136,6 @@
     render();
     if (location.hash) show(location.hash.slice(1));
   }).catch(function (err) {
-    if (err.message !== "需要口令") toast(err.message || "工作台没有打开");
+    if (err.message !== "请先登录") toast(err.message || "工作台没有打开");
   });
 })();

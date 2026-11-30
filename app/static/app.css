@@ -614,6 +614,7 @@ ul.stack { list-style: none; margin: 0; padding: 0; }
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
+.field[hidden] { display: none; }
 .field span.req::after { content: " *"; color: var(--danger); }
 .field .hint { font-weight: 400; }
 .field .btn { align-self: flex-start; }

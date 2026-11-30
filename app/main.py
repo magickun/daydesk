@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,25 +14,29 @@ from pydantic import BaseModel, Field
 from app import store
 
 STATIC = Path(__file__).resolve().parent / "static"
-PUBLIC_PATHS = {"/login", "/api/login", "/api/health", "/favicon.ico"}
+PUBLIC_PATHS = {"/login", "/api/login", "/api/register", "/api/logout", "/api/auth", "/api/health", "/favicon.ico"}
 
 
 def _db_path() -> str:
     return os.environ.get("DAYDESK_DB", str(store.ROOT / "data" / "daydesk.db"))
 
 
-def _token() -> str:
-    return os.environ.get("DAYDESK_TOKEN", "")
+def _user_id(request: Request) -> int | None:
+    return store.user_for_session(request.cookies.get("daydesk_session", ""))
 
 
-def _authorized(request: Request) -> bool:
-    token = _token()
-    if not token:
-        return True
-    cookie = request.cookies.get("daydesk_session", "")
-    if len(cookie) != len(token):
-        return False
-    return secrets.compare_digest(cookie, token)
+def _set_session(response: Response, request: Request, token: str) -> Response:
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    response.set_cookie(
+        "daydesk_session",
+        token,
+        max_age=60 * 60 * 24 * 30,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/",
+    )
+    return response
 
 
 @asynccontextmanager
@@ -43,20 +46,36 @@ async def lifespan(_app: FastAPI):
     store.close()
 
 
+class LoginRequired:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        if path in PUBLIC_PATHS or path.startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+        user_id = _user_id(Request(scope))
+        if user_id is None:
+            if path.startswith("/api/"):
+                response = JSONResponse({"detail": "请先登录"}, status_code=401)
+            else:
+                response = RedirectResponse("/login", status_code=302)
+            await response(scope, receive, send)
+            return
+        token = store.bind_user(user_id)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            store.reset_user(token)
+
+
 app = FastAPI(title="Daydesk", lifespan=lifespan)
+app.add_middleware(LoginRequired)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
-
-@app.middleware("http")
-async def require_token(request: Request, call_next):
-    path = request.url.path
-    if path in PUBLIC_PATHS or path.startswith("/static/"):
-        return await call_next(request)
-    if _authorized(request):
-        return await call_next(request)
-    if path.startswith("/api/"):
-        return JSONResponse({"detail": "需要口令"}, status_code=401)
-    return RedirectResponse("/login", status_code=302)
 
 
 class TodoIn(BaseModel):
@@ -125,21 +144,30 @@ class ProfileIn(BaseModel):
     theme: str = "paper"
 
 
-class LoginIn(BaseModel):
-    token: str
+class AuthIn(BaseModel):
+    username: str
+    password: str
+    token: str = ""
 
 
 def _call(fn, *args):
     try:
         return fn(*args)
+    except store.AuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     except store.DeskError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/health")
 def health():
-    store.board()
+    store.ready()
     return {"ok": True}
+
+
+@app.get("/api/auth")
+def auth_status():
+    return store.auth_status()
 
 
 @app.get("/api/board")
@@ -222,23 +250,23 @@ def put_profile(body: ProfileIn):
     return _call(store.save_profile, body.title, body.note, body.theme)
 
 
+@app.post("/api/register", status_code=204)
+def register(body: AuthIn, request: Request):
+    token = _call(store.register, body.username, body.password, body.token)
+    return _set_session(Response(status_code=204), request, token)
+
+
 @app.post("/api/login", status_code=204)
-def login(body: LoginIn, request: Request):
-    token = _token()
-    given = body.token or ""
-    if not token or len(given) != len(token) or not secrets.compare_digest(given, token):
-        raise HTTPException(status_code=401, detail="口令不对")
+def login(body: AuthIn, request: Request):
+    token = _call(store.login, body.username, body.password)
+    return _set_session(Response(status_code=204), request, token)
+
+
+@app.post("/api/logout", status_code=204)
+def logout(request: Request):
+    store.logout(request.cookies.get("daydesk_session", ""))
     response = Response(status_code=204)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-    response.set_cookie(
-        "daydesk_session",
-        token,
-        max_age=60 * 60 * 24 * 30,
-        httponly=True,
-        samesite="lax",
-        secure=secure,
-        path="/",
-    )
+    response.delete_cookie("daydesk_session", path="/")
     return response
 
 
@@ -249,7 +277,7 @@ def index():
 
 @app.get("/login")
 def login_page(request: Request):
-    if _authorized(request):
+    if _user_id(request) is not None:
         return RedirectResponse("/", status_code=302)
     return FileResponse(STATIC / "login.html")
 

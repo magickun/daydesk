@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextvars
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import threading
 from datetime import date, datetime, timedelta
@@ -22,11 +26,24 @@ DEFAULT_RULES = {
     "goal_slots": 3,
 }
 
-_lock = threading.Lock()
-_conn: sqlite3.Connection | None = None
+_guard = threading.Lock()
+_user: contextvars.ContextVar[int | None] = contextvars.ContextVar("daydesk_user", default=None)
+_accounts: sqlite3.Connection | None = None
+_data_dir: Path | None = None
+_legacy_path: Path | None = None
+_desks: dict[int, sqlite3.Connection] = {}
+_desk_locks: dict[int, threading.Lock] = {}
+
+PBKDF2_ROUNDS = 210_000
+SESSION_DAYS = 30
+_DUMMY_HASH = "pbkdf2_sha256$210000$" + ("ab" * 16) + "$" + ("cd" * 32)
 
 
 class DeskError(Exception):
+    pass
+
+
+class AuthError(DeskError):
     pass
 
 
@@ -112,50 +129,375 @@ def rules() -> dict:
     return data
 
 
+def bind_user(user_id: int):
+    return _user.set(user_id)
+
+
+def reset_user(token) -> None:
+    _user.reset(token)
+
+
+def current_user() -> int:
+    user_id = _user.get()
+    if user_id is None:
+        raise RuntimeError("database is not ready")
+    return user_id
+
+
 def configure(db_path: str) -> None:
-    global _conn
-    with _lock:
-        if _conn is not None:
-            _conn.close()
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(db_path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        _migrate(conn)
+    global _accounts, _data_dir, _legacy_path
+    with _guard:
+        _close_unlocked()
+        legacy = Path(db_path)
+        _legacy_path = legacy
+        _data_dir = legacy.parent
+        _data_dir.mkdir(parents=True, exist_ok=True)
+        (_data_dir / "desks").mkdir(parents=True, exist_ok=True)
+        _checkpoint_legacy()
+        conn = _connect(_data_dir / "accounts.db")
+        _migrate_accounts(conn)
         conn.commit()
-        _conn = conn
+        _accounts = conn
 
 
 def close() -> None:
-    global _conn
-    with _lock:
-        if _conn is not None:
-            _conn.close()
-            _conn = None
+    with _guard:
+        _close_unlocked()
 
 
-def connection() -> sqlite3.Connection:
-    if _conn is None:
+def _close_unlocked() -> None:
+    global _accounts
+    for conn in _desks.values():
+        conn.close()
+    _desks.clear()
+    _desk_locks.clear()
+    if _accounts is not None:
+        _accounts.close()
+        _accounts = None
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def _desk_path(user_id: int) -> Path:
+    if _data_dir is None:
         raise RuntimeError("database is not ready")
-    return _conn
+    return _data_dir / "desks" / f"{user_id}.db"
 
 
-def write(fn):
-    with _lock:
-        conn = connection()
+def _lock_for(user_id: int) -> threading.Lock:
+    lock = _desk_locks.get(user_id)
+    if lock is None:
+        lock = threading.Lock()
+        _desk_locks[user_id] = lock
+    return lock
+
+
+def _open_desk(user_id: int) -> sqlite3.Connection:
+    existing = _desks.get(user_id)
+    if existing is not None:
+        return existing
+    path = _desk_path(user_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = _connect(path)
+    _migrate(conn)
+    conn.commit()
+    _desks[user_id] = conn
+    return conn
+
+
+def _using(fn, commit: bool):
+    user_id = current_user()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        lock = _lock_for(user_id)
+    with lock:
+        with _guard:
+            conn = _open_desk(user_id)
         try:
             result = fn(conn)
-            conn.commit()
+            if commit:
+                conn.commit()
             return result
         except Exception:
             conn.rollback()
             raise
 
 
+def write(fn):
+    return _using(fn, True)
+
+
 def read(fn):
-    with _lock:
-        return fn(connection())
+    return _using(fn, False)
+
+
+def ready() -> None:
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        _accounts.execute("SELECT 1").fetchone()
+
+
+def _legacy_file() -> Path | None:
+    path = _legacy_path
+    if path is not None and path.is_file():
+        return path
+    return None
+
+
+def _checkpoint_legacy() -> None:
+    path = _legacy_file()
+    if path is None:
+        return
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return
+
+
+def _move_legacy(src: Path, user_id: int) -> None:
+    dest = _desk_path(user_id)
+    if dest.exists():
+        raise DeskError("原来的个人工作台已经领过了")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("-wal", "-shm"):
+        extra = Path(str(src) + suffix)
+        if extra.is_file():
+            os.replace(extra, Path(str(dest) + suffix))
+    os.replace(src, dest)
+
+
+def _restore_legacy(src: Path, user_id: int) -> None:
+    dest = _desk_path(user_id)
+    if dest.is_file() and not src.exists():
+        os.replace(dest, src)
+    for suffix in ("-wal", "-shm"):
+        extra = Path(str(dest) + suffix)
+        if extra.is_file():
+            os.replace(extra, Path(str(src) + suffix))
+
+
+def _discard_desk(user_id: int, delete_file: bool) -> None:
+    conn = _desks.pop(user_id, None)
+    if conn is not None:
+        conn.close()
+    _desk_locks.pop(user_id, None)
+    if not delete_file:
+        return
+    path = _desk_path(user_id)
+    for suffix in ("", "-wal", "-shm"):
+        extra = Path(str(path) + suffix) if suffix else path
+        if extra.is_file():
+            extra.unlink()
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
+    return f"pbkdf2_sha256${PBKDF2_ROUNDS}${salt.hex()}${digest.hex()}"
+
+
+def _check_password(password: str, stored: str) -> bool:
+    try:
+        algo, rounds, salt_hex, digest_hex = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode(),
+            bytes.fromhex(salt_hex),
+            int(rounds),
+        )
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def _clean_username(value: str) -> str:
+    name = str(value or "").strip()
+    if len(name) < 2 or len(name) > 24:
+        raise DeskError("用户名用 2 到 24 个字")
+    if any(ord(ch) < 32 or ch.isspace() or ch in "/\\" for ch in name):
+        raise DeskError("用户名里不要有空格或斜杠")
+    return name
+
+
+def _clean_password(value: str) -> str:
+    password = str(value or "")
+    if len(password) < 6:
+        raise DeskError("密码至少 6 位")
+    if len(password) > 200:
+        raise DeskError("密码太长了")
+    return password
+
+
+def _session_expiry() -> str:
+    return stamp(now() + timedelta(days=SESSION_DAYS))
+
+
+def auth_status() -> dict:
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        count = int(_accounts.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"])
+        legacy = _legacy_file() is not None
+    token = os.environ.get("DAYDESK_TOKEN", "")
+    return {
+        "claim_legacy": count == 0 and legacy,
+        "claim_token": count == 0 and legacy and bool(token),
+    }
+
+
+def register(username: str, password: str, token: str = "") -> str:
+    username = _clean_username(username)
+    password = _clean_password(password)
+    password_hash = _hash_password(password)
+    session = secrets.token_urlsafe(32)
+    session_hash = hashlib.sha256(session.encode()).hexdigest()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        count = int(_accounts.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"])
+        legacy = _legacy_file()
+        if count == 0 and legacy is not None:
+            expected = os.environ.get("DAYDESK_TOKEN", "")
+            given = token or ""
+            if expected and (len(given) != len(expected) or not secrets.compare_digest(given, expected)):
+                raise AuthError("原口令不对，原来的个人工作台还不能领")
+        moved = False
+        opened = False
+        user_id = 0
+        try:
+            _accounts.execute(
+                "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
+                (username, password_hash, stamp()),
+            )
+            user_id = int(_accounts.execute("SELECT last_insert_rowid()").fetchone()[0])
+            if count == 0 and legacy is not None:
+                _move_legacy(legacy, user_id)
+                moved = True
+            _open_desk(user_id)
+            opened = True
+            _accounts.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                (session_hash, user_id, _session_expiry()),
+            )
+            _accounts.commit()
+        except sqlite3.IntegrityError as exc:
+            _accounts.rollback()
+            if moved and legacy is not None:
+                _restore_legacy(legacy, user_id)
+            if opened:
+                _discard_desk(user_id, delete_file=not moved)
+            raise DeskError("这个用户名已经有人用了") from exc
+        except Exception:
+            _accounts.rollback()
+            if moved and legacy is not None:
+                _restore_legacy(legacy, user_id)
+            if opened:
+                _discard_desk(user_id, delete_file=not moved)
+            raise
+    return session
+
+
+def login(username: str, password: str) -> str:
+    username = _clean_username(username)
+    password = str(password or "")
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute(
+            "SELECT id, password_hash FROM users WHERE username = ? COLLATE NOCASE",
+            (username,),
+        ).fetchone()
+        user_id = int(row["id"]) if row else None
+        stored = row["password_hash"] if row else None
+    if user_id is None or stored is None or not _check_password(password, stored):
+        if stored is None:
+            _check_password(password, _DUMMY_HASH)
+        raise AuthError("用户名或密码不对")
+    session = secrets.token_urlsafe(32)
+    session_hash = hashlib.sha256(session.encode()).hexdigest()
+    with _guard:
+        _open_desk(user_id)
+        _accounts.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+            (session_hash, user_id, _session_expiry()),
+        )
+        _accounts.commit()
+    return session
+
+
+def logout(token: str) -> None:
+    if not token:
+        return
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with _guard:
+        if _accounts is None:
+            return
+        _accounts.execute("DELETE FROM sessions WHERE token_hash = ?", (digest,))
+        _accounts.commit()
+
+
+def user_for_session(token: str) -> int | None:
+    if not token:
+        return None
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with _guard:
+        if _accounts is None:
+            return None
+        row = _accounts.execute(
+            "SELECT user_id, expires_at FROM sessions WHERE token_hash = ?",
+            (digest,),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["expires_at"] <= stamp():
+            _accounts.execute("DELETE FROM sessions WHERE token_hash = ?", (digest,))
+            _accounts.commit()
+            return None
+        return int(row["user_id"])
+
+
+def account_name() -> str:
+    user_id = current_user()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise RuntimeError("database is not ready")
+    return row["username"]
+
+
+def _migrate_accounts(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY,
+          username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+          token_hash TEXT PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          expires_at TEXT NOT NULL
+        );
+        """
+    )
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -1055,6 +1397,7 @@ def board() -> dict:
             "schedule_kicker": f"第 {week_no} 周 · {start.month}月{start.day}日到{end.month}月{end.day}日",
         },
         "rules": rule,
+        "account": {"username": account_name()},
         "profile": {"title": profile["title"], "note": profile["note"], "theme": profile["theme"]},
         "top3": top,
         "risks": risks,

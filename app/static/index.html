@@ -337,7 +337,7 @@
           <div>
             <p class="kicker">这一份工作台</p>
             <h1>设置</h1>
-            <p class="draft-note">标题和备注都出现在左上角。备注留空就不显示。配色会记住在这台服务器上。</p>
+            <p class="draft-note">标题和备注都出现在左上角。备注留空就不显示。配色只记在你自己的个人工作台上。</p>
           </div>
         </header>
         <form class="card form-grid zone zone--settings" id="name-form">
@@ -359,6 +359,13 @@
             <button type="button" data-theme-pick="stone"><span class="swatch swatch-stone" aria-hidden="true"></span>青石</button>
             <button type="button" data-theme-pick="ink"><span class="swatch swatch-ink" aria-hidden="true"></span>墨蓝</button>
           </div>
+        </section>
+        <section class="section zone zone--settings" aria-labelledby="account-title">
+          <div class="section-head">
+            <h2 id="account-title">账号</h2>
+            <p id="account-name">当前账号</p>
+          </div>
+          <button class="btn btn-quiet" type="button" id="logout">退出登录</button>
         </section>
       </section>
     </main>

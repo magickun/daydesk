@@ -16,31 +16,77 @@
       <div>
         <p class="kicker">Daydesk</p>
         <h1>进入工作台</h1>
-        <p class="draft-note">这是这台服务器的口令，不是账号。</p>
       </div>
     </header>
     <form class="card form-grid" id="login-form">
-      <label class="field">口令
-        <input name="token" type="password" required autocomplete="current-password">
+      <label class="field">用户名
+        <input name="username" type="text" required minlength="2" maxlength="24" autocomplete="username">
       </label>
-      <button class="btn btn-primary" type="submit">进入</button>
-      <p class="hint" id="login-error" hidden>口令不对</p>
+      <label class="field">密码
+        <input name="password" type="password" required minlength="6" autocomplete="current-password">
+      </label>
+      <label class="field" id="token-field" hidden>原来的口令
+        <input name="token" type="password" autocomplete="off">
+      </label>
+      <div>
+        <button class="btn btn-primary" type="submit" id="submit-btn">进入</button>
+      </div>
+      <button class="btn btn-ghost" type="button" id="switch-mode">注册一个</button>
+      <p class="hint" id="login-error" hidden style="color: var(--danger)"></p>
     </form>
   </main>
   <script>
+    var mode = "login";
+    var claimToken = false;
+
+    function showMode() {
+      document.getElementById("submit-btn").textContent = mode === "login" ? "进入" : "注册并进入";
+      document.getElementById("switch-mode").textContent = mode === "login" ? "注册一个" : "已有账号，去登录";
+      document.querySelector("[name=password]").setAttribute("autocomplete", mode === "login" ? "current-password" : "new-password");
+      document.getElementById("token-field").hidden = !(mode === "register" && claimToken);
+      document.getElementById("login-error").hidden = true;
+    }
+
+    fetch("/api/auth").then(function (res) { return res.json(); }).then(function (body) {
+      claimToken = !!(body && body.claim_token);
+      showMode();
+    });
+
+    document.getElementById("switch-mode").addEventListener("click", function () {
+      mode = mode === "login" ? "register" : "login";
+      showMode();
+    });
+
+    function showError(message) {
+      var error = document.getElementById("login-error");
+      error.textContent = message;
+      error.hidden = false;
+    }
+
     document.getElementById("login-form").addEventListener("submit", function (event) {
       event.preventDefault();
-      var token = new FormData(event.target).get("token");
-      fetch("/api/login", {
+      var data = Object.fromEntries(new FormData(event.target).entries());
+      var path = mode === "login" ? "/api/login" : "/api/register";
+      fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token })
+        body: JSON.stringify({
+          username: data.username,
+          password: data.password,
+          token: data.token || ""
+        })
       }).then(function (res) {
         if (res.status === 204) {
           window.location.href = "/";
           return;
         }
-        document.getElementById("login-error").hidden = false;
+        return res.json().then(function (body) {
+          var detail = body && body.detail;
+          if (Array.isArray(detail)) detail = "有一项没填对";
+          showError(detail || "没能进入");
+        });
+      }).catch(function () {
+        showError("没能进入");
       });
     });
   </script>
