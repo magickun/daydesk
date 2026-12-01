@@ -343,6 +343,40 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
 
 .pair-row .btn { flex: none; }
 
+.invite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.invite-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.invite-code {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  word-break: break-all;
+}
+
+.invite-code.is-spent {
+  color: var(--muted);
+  text-decoration: line-through;
+  font-weight: 500;
+}
+
+.invite-card .hint { flex: 1; }
+
 .process-inbox-wrap {
   display: flex;
   flex-direction: column;
@@ -483,6 +517,13 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
   font-weight: 600;
 }
 .btn-logout:hover { filter: brightness(1.05); transform: translateY(-1px); }
+.btn-revoke {
+  background: var(--danger);
+  color: #fff;
+  font-weight: 600;
+  border-color: transparent;
+}
+.btn-revoke:hover { filter: brightness(1.05); transform: translateY(-1px); }
 
 .btn:active { transform: scale(0.98); }
 

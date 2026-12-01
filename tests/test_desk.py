@@ -291,7 +291,9 @@ def test_invite_is_required_and_single_use(client):
     assert "邀请码" in blocked.json()["detail"]
     created = client.post("/api/invites")
     code = created.json()["code"]
-    assert "code" not in client.get("/api/invites").json()[0]
+    listed = client.get("/api/invites").json()[0]
+    assert listed["code"] == code
+    assert listed["status"] == "open"
     joined = client.post("/api/register", json={"username": "lin", "password": "another-pass", "invite": code})
     assert joined.status_code == 204
     assert client.get("/api/board").json()["account"]["admin"] is False

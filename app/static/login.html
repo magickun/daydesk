@@ -8,14 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=10">
+  <link rel="stylesheet" href="/static/app.css?v=11">
 </head>
 <body>
   <main class="main">
     <header class="day-head">
       <div>
         <p class="kicker">Daydesk</p>
-        <h1>进入工作台</h1>
+        <h1 id="login-heading">进入工作台</h1>
       </div>
     </header>
     <form class="card form-grid" id="login-form">
@@ -30,6 +30,7 @@
       </label>
       <label class="field" id="invite-field" hidden>邀请码
         <input name="invite" type="text" autocomplete="off">
+        <span class="hint" id="invite-note" hidden>这个码已经填好，写下用户名和密码就能注册。</span>
       </label>
       <label class="field" id="token-field" hidden>原来的口令
         <input name="token" type="password" autocomplete="off">
@@ -45,20 +46,26 @@
     var mode = "login";
     var claimToken = false;
     var needsAdmin = false;
+    var presetInvite = new URLSearchParams(location.search).get("invite") || "";
 
     function showMode() {
-      document.getElementById("submit-btn").textContent = mode === "login" ? "进入" : "注册并进入";
-      document.getElementById("switch-mode").textContent = mode === "login" ? "注册一个" : "已有账号，去登录";
-      document.querySelector("[name=password]").setAttribute("autocomplete", mode === "login" ? "current-password" : "new-password");
-      document.getElementById("admin-field").hidden = !(mode === "register" && needsAdmin);
-      document.getElementById("invite-field").hidden = !(mode === "register" && !needsAdmin);
-      document.getElementById("token-field").hidden = !(mode === "register" && claimToken);
+      var registering = mode === "register";
+      document.getElementById("login-heading").textContent = registering ? "注册一个账号" : "进入工作台";
+      document.getElementById("submit-btn").textContent = registering ? "注册并进入" : "进入";
+      document.getElementById("switch-mode").textContent = registering ? "已有账号，去登录" : "注册一个";
+      document.querySelector("[name=password]").setAttribute("autocomplete", registering ? "new-password" : "current-password");
+      document.getElementById("admin-field").hidden = !(registering && needsAdmin);
+      document.getElementById("invite-field").hidden = !(registering && !needsAdmin);
+      document.getElementById("invite-note").hidden = !(registering && !needsAdmin && presetInvite);
+      document.getElementById("token-field").hidden = !(registering && claimToken);
       document.getElementById("login-error").hidden = true;
+      if (presetInvite) document.querySelector("[name=invite]").value = presetInvite;
     }
 
     fetch("/api/auth").then(function (res) { return res.json(); }).then(function (body) {
       claimToken = !!(body && body.claim_token);
       needsAdmin = !!(body && body.needs_admin);
+      if (presetInvite && !needsAdmin) mode = "register";
       showMode();
     });
 

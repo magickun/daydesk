@@ -1308,6 +1308,23 @@
     return "未使用 · " + inviteWhen(item.expires_at) + " 前有效";
   }
 
+  function inviteShareText(code) {
+    var link = location.origin + "/login?invite=" + encodeURIComponent(code);
+    return "打开这个链接注册 Daydesk，邀请码已经填好：\n" + link + "\n\n邀请码：" + code;
+  }
+
+  function copyText(text, okMessage) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast(okMessage);
+      }, function () {
+        toast("没能复制。邀请码是 " + text);
+      });
+      return;
+    }
+    toast("没能复制。邀请码是 " + text);
+  }
+
   function renderInviteList(items) {
     var list = document.getElementById("invite-list");
     if (!list) return;
@@ -1316,19 +1333,36 @@
     var summary = document.getElementById("invite-summary");
     if (summary) summary.textContent = openCount ? openCount + " 张未使用" : "还没有未使用的码";
     (items || []).forEach(function (item) {
-      var row = el("div", "pair-row");
-      row.appendChild(el("p", "hint", inviteLabel(item)));
+      var card = el("article", "invite-card");
+      var line = el("div", "invite-line");
+      var spent = item.status === "used" || item.status === "revoked" || item.status === "expired";
+      if (item.code) {
+        line.appendChild(el("code", spent ? "invite-code is-spent" : "invite-code", item.code));
+      }
+      var actions = el("div", "row-actions");
+      if (item.status === "open" && item.code) {
+        var copy = el("button", "btn btn-quiet", "复制");
+        copy.type = "button";
+        copy.addEventListener("click", function () {
+          copyText(inviteShareText(item.code), "链接和邀请码已复制。");
+        });
+        actions.appendChild(copy);
+      }
       if (item.status === "open") {
-        var btn = el("button", "btn btn-quiet", "作废");
-        btn.type = "button";
-        btn.addEventListener("click", function () {
+        var revoke = el("button", "btn btn-revoke", "作废");
+        revoke.type = "button";
+        revoke.addEventListener("click", function () {
           api("/api/invites/" + item.id + "/revoke", { method: "POST" }).then(renderInviteList).catch(function (err) {
             if (err.message !== "请先登录") toast(err.message || "没能作废");
           });
         });
-        row.appendChild(btn);
+        actions.appendChild(revoke);
       }
-      list.appendChild(row);
+      if (actions.childNodes.length) line.appendChild(actions);
+      if (line.childNodes.length) card.appendChild(line);
+      var note = item.code ? inviteLabel(item) : inviteLabel(item) + "。这张码当时没有留下原文。";
+      card.appendChild(el("p", "hint", note));
+      list.appendChild(card);
     });
   }
 
@@ -1346,14 +1380,8 @@
   }
 
   document.getElementById("invite-create").addEventListener("click", function () {
-    api("/api/invites", { method: "POST" }).then(function (created) {
-      var box = document.getElementById("invite-fresh");
-      var input = document.getElementById("invite-fresh-code");
-      input.value = created.code;
-      box.hidden = false;
-      input.focus();
-      input.select();
-      toast("邀请码已生成。它只显示这一次。");
+    api("/api/invites", { method: "POST" }).then(function () {
+      toast("邀请码已生成。点复制，会带上网站链接。");
       loadInvites();
     }).catch(function (err) {
       if (err.message !== "请先登录") toast(err.message || "没能生成");

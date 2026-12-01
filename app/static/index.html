@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=10">
+  <link rel="stylesheet" href="/static/app.css?v=11">
 </head>
 <body>
   <a class="skip" href="#main">跳到内容</a>
@@ -464,13 +464,9 @@
         <button class="btn btn-quiet" type="button" id="invite-close">关闭</button>
       </div>
       <div class="sheet-stack">
-        <p class="hint">发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
+        <p class="hint">发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。点复制，会带上这个网站的链接。</p>
         <div class="row-actions">
           <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
-        </div>
-        <div class="fresh-code" id="invite-fresh" hidden>
-          <p class="hint">刚生成的邀请码。离开这个页面后就不再显示。</p>
-          <input id="invite-fresh-code" class="code-input" readonly>
         </div>
         <div class="stack" id="invite-list"></div>
       </div>
@@ -540,6 +536,6 @@
     </div>
   </dialog>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

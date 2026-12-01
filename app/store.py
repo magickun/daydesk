@@ -652,8 +652,8 @@ def create_invite() -> dict:
         if _accounts is None:
             raise RuntimeError("database is not ready")
         _accounts.execute(
-            "INSERT INTO invites (code_hash, created_at, expires_at) VALUES (?, ?, ?)",
-            (hashlib.sha256(code.encode()).hexdigest(), created, expires),
+            "INSERT INTO invites (code_hash, code, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hashlib.sha256(code.encode()).hexdigest(), code, created, expires),
         )
         invite_id = int(_accounts.execute("SELECT last_insert_rowid()").fetchone()[0])
         _accounts.commit()
@@ -667,7 +667,7 @@ def list_invites() -> list[dict]:
             raise RuntimeError("database is not ready")
         rows = _accounts.execute(
             """
-            SELECT invites.id, invites.created_at, invites.expires_at, invites.used_at, invites.revoked_at,
+            SELECT invites.id, invites.code, invites.created_at, invites.expires_at, invites.used_at, invites.revoked_at,
                    users.username AS used_by
             FROM invites
             LEFT JOIN users ON users.id = invites.used_by
@@ -688,6 +688,7 @@ def list_invites() -> list[dict]:
         items.append(
             {
                 "id": int(row["id"]),
+                "code": row["code"] or "",
                 "status": status,
                 "created_at": row["created_at"],
                 "expires_at": row["expires_at"],
@@ -749,6 +750,9 @@ def _migrate_accounts(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
     if "must_change_password" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    invite_columns = {row["name"] for row in conn.execute("PRAGMA table_info(invites)").fetchall()}
+    if "code" not in invite_columns:
+        conn.execute("ALTER TABLE invites ADD COLUMN code TEXT")
 
 
 def _sync_admin(conn: sqlite3.Connection) -> None:
