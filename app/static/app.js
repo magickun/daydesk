@@ -1358,9 +1358,20 @@
         });
         actions.appendChild(revoke);
       }
+      if (item.status === "revoked" || item.status === "expired") {
+        var remove = el("button", "btn btn-quiet", "删除");
+        remove.type = "button";
+        remove.addEventListener("click", function () {
+          api("/api/invites/" + item.id, { method: "DELETE" }).then(renderInviteList).catch(function (err) {
+            if (err.message !== "请先登录") toast(err.message || "没能删除");
+          });
+        });
+        actions.appendChild(remove);
+      }
       if (actions.childNodes.length) line.appendChild(actions);
       if (line.childNodes.length) card.appendChild(line);
-      var note = item.code ? inviteLabel(item) : inviteLabel(item) + "。这张码当时没有留下原文。";
+      var note = inviteLabel(item);
+      if (item.status === "open" && !item.code) note += "。这张码当时没有留下原文。";
       card.appendChild(el("p", "hint", note));
       list.appendChild(card);
     });

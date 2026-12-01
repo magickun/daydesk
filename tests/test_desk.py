@@ -302,6 +302,20 @@ def test_invite_is_required_and_single_use(client):
     assert reused.status_code == 400
 
 
+def test_revoked_invite_can_be_deleted(client):
+    created = client.post("/api/invites").json()
+    revoked = client.post(f"/api/invites/{created['id']}/revoke")
+    assert revoked.status_code == 200
+    assert revoked.json()[0]["status"] == "revoked"
+    removed = client.delete(f"/api/invites/{created['id']}")
+    assert removed.status_code == 200
+    assert removed.json() == []
+    fresh = client.post("/api/invites").json()
+    blocked = client.delete(f"/api/invites/{fresh['id']}")
+    assert blocked.status_code == 400
+    assert client.get("/api/invites").json()[0]["id"] == fresh["id"]
+
+
 def test_stranger_cannot_take_admin(tmp_path, monkeypatch):
     monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "daydesk.db"))
     monkeypatch.setenv("DAYDESK_TOKEN", "")

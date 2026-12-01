@@ -720,6 +720,26 @@ def revoke_invite(invite_id: int) -> list[dict]:
     return list_invites()
 
 
+def delete_invite(invite_id: int) -> list[dict]:
+    _require_admin()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute(
+            "SELECT used_at, revoked_at, expires_at FROM invites WHERE id = ?",
+            (invite_id,),
+        ).fetchone()
+        if row is None:
+            raise DeskError("这个邀请码不在")
+        if row["used_at"]:
+            raise DeskError("用过的邀请码留着，不能删")
+        if not row["revoked_at"] and row["expires_at"] > stamp():
+            raise DeskError("还没作废的码不能删，先作废")
+        _accounts.execute("DELETE FROM invites WHERE id = ?", (invite_id,))
+        _accounts.commit()
+    return list_invites()
+
+
 def _migrate_accounts(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """

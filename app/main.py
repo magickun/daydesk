@@ -357,6 +357,11 @@ def post_revoke_invite(invite_id: int):
     return _call(store.revoke_invite, invite_id)
 
 
+@app.delete("/api/invites/{invite_id}")
+def delete_invite(invite_id: int):
+    return _call(store.delete_invite, invite_id)
+
+
 @app.post("/api/login", status_code=204)
 def login(body: AuthIn, request: Request):
     token = _call(store.login, body.username, body.password)
