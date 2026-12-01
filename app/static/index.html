@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=5">
+  <link rel="stylesheet" href="/static/app.css?v=6">
 </head>
 <body>
   <a class="skip" href="#main">跳到内容</a>
@@ -354,63 +354,40 @@
           <div>
             <p class="kicker">这一份工作台</p>
             <h1>设置</h1>
-            <p class="draft-note">标题和备注都出现在左上角。备注留空就不显示。配色只记在你自己的个人工作台上。</p>
           </div>
         </header>
-        <form class="card form-grid zone zone--settings" id="name-form">
-          <label class="field">标题
-            <input id="site-name-input" name="name" type="text" maxlength="24" required value="Daydesk" autocomplete="off">
-          </label>
-          <label class="field">备注
-            <input id="site-note-input" name="note" type="text" maxlength="32" value="" placeholder="留空则不显示" autocomplete="off">
-          </label>
-          <div><button class="btn btn-primary" type="submit">保存</button></div>
-        </form>
-        <section class="section zone zone--settings" aria-labelledby="theme-title">
-          <div class="section-head">
-            <h2 id="theme-title">配色</h2>
-            <p>三套只换强调色，版式相同</p>
+        <div class="settings-list">
+          <button class="settings-row" type="button" id="open-desk">
+            <span class="settings-row-label">工作台</span>
+            <span class="settings-row-value" id="desk-summary">Daydesk</span>
+          </button>
+          <div class="settings-row settings-row--static">
+            <span class="settings-row-label" id="theme-title">配色</span>
+            <div class="theme-bar" role="group" aria-labelledby="theme-title">
+              <button type="button" data-theme-pick="paper" aria-pressed="true"><span class="swatch swatch-paper" aria-hidden="true"></span>清新</button>
+              <button type="button" data-theme-pick="stone"><span class="swatch swatch-stone" aria-hidden="true"></span>青石</button>
+              <button type="button" data-theme-pick="ink"><span class="swatch swatch-ink" aria-hidden="true"></span>墨蓝</button>
+            </div>
           </div>
-          <div class="theme-bar" role="group" aria-label="配色">
-            <button type="button" data-theme-pick="paper" aria-pressed="true"><span class="swatch swatch-paper" aria-hidden="true"></span>清新</button>
-            <button type="button" data-theme-pick="stone"><span class="swatch swatch-stone" aria-hidden="true"></span>青石</button>
-            <button type="button" data-theme-pick="ink"><span class="swatch swatch-ink" aria-hidden="true"></span>墨蓝</button>
+          <button class="settings-row" type="button" id="invites" hidden>
+            <span class="settings-row-label">邀请</span>
+            <span class="settings-row-value" id="invite-summary">还没有未使用的码</span>
+          </button>
+          <button class="settings-row" type="button" id="members" hidden>
+            <span class="settings-row-label">其他人</span>
+            <span class="settings-row-value" id="member-summary">还没有其他人</span>
+          </button>
+          <div class="settings-row settings-row--static settings-row--account">
+            <div class="settings-row-copy">
+              <span class="settings-row-label" id="account-title">账号</span>
+              <span class="settings-row-value" id="account-name"></span>
+            </div>
+            <div class="row-actions">
+              <button class="btn btn-quiet" type="button" id="open-password">修改密码</button>
+              <a class="btn btn-logout" id="logout" href="/logout">退出登录</a>
+            </div>
           </div>
-        </section>
-        <section class="section zone zone--settings" id="invites" hidden aria-labelledby="invite-title">
-          <div class="section-head">
-            <h2 id="invite-title">邀请</h2>
-            <p>发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
-          </div>
-          <div class="row-actions">
-            <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
-          </div>
-          <label class="field" id="invite-fresh" hidden>刚生成的邀请码。离开这个页面后就不再显示。
-            <input id="invite-fresh-code" readonly>
-          </label>
-          <div class="stack" id="invite-list"></div>
-        </section>
-        <section class="section zone zone--settings" id="members" hidden aria-labelledby="members-title">
-          <div class="section-head">
-            <h2 id="members-title">重置密码</h2>
-            <p>生成一把临时密码发给对方。对方用它登录后，必须先换成自己的密码。</p>
-          </div>
-          <label class="field" id="reset-fresh" hidden>
-            <span id="reset-fresh-label">刚生成的临时密码。离开这个页面后就不再显示。</span>
-            <input id="reset-fresh-code" readonly>
-          </label>
-          <div class="stack" id="member-list"></div>
-        </section>
-        <section class="section zone zone--settings" aria-labelledby="account-title">
-          <div class="section-head">
-            <h2 id="account-title">账号</h2>
-            <p id="account-name">当前账号</p>
-          </div>
-          <div class="row-actions">
-            <button class="btn btn-quiet" type="button" id="open-password">修改密码</button>
-            <a class="btn btn-logout" id="logout" href="/logout">退出登录</a>
-          </div>
-        </section>
+        </div>
       </section>
     </main>
 
@@ -461,6 +438,63 @@
       <form id="piece-form" class="form-grid"></form>
     </div>
   </dialog>
+  <dialog id="desk-dialog">
+    <div class="sheet zone zone--settings">
+      <div class="sheet-head">
+        <div>
+          <p class="kicker">工作台</p>
+          <h2 class="piece-title">标题和备注</h2>
+        </div>
+        <button class="btn btn-quiet" type="button" id="desk-close">关闭</button>
+      </div>
+      <form id="name-form" class="form-grid">
+        <label class="field">标题
+          <input id="site-name-input" name="name" type="text" maxlength="24" required value="Daydesk" autocomplete="off">
+        </label>
+        <label class="field">备注
+          <input id="site-note-input" name="note" type="text" maxlength="32" value="" placeholder="留空则不显示" autocomplete="off">
+        </label>
+        <p class="hint">标题和备注都出现在左上角。备注留空就不显示。</p>
+        <div><button class="btn btn-primary" type="submit">保存</button></div>
+      </form>
+    </div>
+  </dialog>
+  <dialog id="invite-dialog">
+    <div class="sheet zone zone--settings">
+      <div class="sheet-head">
+        <div>
+          <p class="kicker">邀请</p>
+          <h2 class="piece-title" id="invite-title">邀请码</h2>
+        </div>
+        <button class="btn btn-quiet" type="button" id="invite-close">关闭</button>
+      </div>
+      <p class="hint">发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
+      <div class="row-actions">
+        <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
+      </div>
+      <label class="field" id="invite-fresh" hidden>刚生成的邀请码。离开这个页面后就不再显示。
+        <input id="invite-fresh-code" readonly>
+      </label>
+      <div class="stack" id="invite-list"></div>
+    </div>
+  </dialog>
+  <dialog id="member-dialog">
+    <div class="sheet zone zone--settings">
+      <div class="sheet-head">
+        <div>
+          <p class="kicker">其他人</p>
+          <h2 class="piece-title" id="members-title">临时密码</h2>
+        </div>
+        <button class="btn btn-quiet" type="button" id="member-close">关闭</button>
+      </div>
+      <p class="hint">生成一把临时密码发给对方。对方用它登录后，必须先换成自己的密码。</p>
+      <label class="field" id="reset-fresh" hidden>
+        <span id="reset-fresh-label">刚生成的临时密码。离开这个页面后就不再显示。</span>
+        <input id="reset-fresh-code" readonly>
+      </label>
+      <div class="stack" id="member-list"></div>
+    </div>
+  </dialog>
   <dialog id="password-dialog">
     <div class="sheet zone zone--settings">
       <div class="sheet-head">
@@ -508,6 +542,6 @@
     </div>
   </dialog>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

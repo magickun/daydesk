@@ -281,9 +281,11 @@
       btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-pick") === profile.theme ? "true" : "false");
     });
     try { localStorage.setItem("daydesk-theme", profile.theme || "paper"); } catch (e) {}
+    var desk = document.getElementById("desk-summary");
+    if (desk) desk.textContent = profile.note ? profile.title + " · " + profile.note : profile.title;
     var username = state.account && state.account.username;
     var account = document.getElementById("account-name");
-    if (account) account.textContent = username ? "当前账号 " + username : "当前账号";
+    if (account) account.textContent = username || "";
     var side = document.getElementById("account-side");
     if (side) {
       side.hidden = !username;
@@ -1283,6 +1285,9 @@
     var list = document.getElementById("invite-list");
     if (!list) return;
     clear(list);
+    var openCount = (items || []).filter(function (item) { return item.status === "open"; }).length;
+    var summary = document.getElementById("invite-summary");
+    if (summary) summary.textContent = openCount ? openCount + " 张未使用" : "还没有未使用的码";
     (items || []).forEach(function (item) {
       var card = el("article", "card");
       card.appendChild(el("p", "hint", inviteLabel(item)));
@@ -1333,6 +1338,8 @@
     if (!list) return;
     clear(list);
     var others = (items || []).filter(function (item) { return !item.self; });
+    var summary = document.getElementById("member-summary");
+    if (summary) summary.textContent = others.length ? others.length + " 人" : "还没有其他人";
     if (!others.length) {
       list.appendChild(el("p", "hint", "还没有其他人。"));
       return;
@@ -1378,6 +1385,36 @@
     });
   }
 
+  document.getElementById("open-desk").addEventListener("click", function () {
+    if (state && state.profile) {
+      document.getElementById("site-name-input").value = state.profile.title;
+      document.getElementById("site-note-input").value = state.profile.note || "";
+    }
+    document.getElementById("desk-dialog").showModal();
+    var first = document.getElementById("site-name-input");
+    if (first) first.focus();
+  });
+
+  document.getElementById("desk-close").addEventListener("click", function () {
+    document.getElementById("desk-dialog").close();
+  });
+
+  document.getElementById("invites").addEventListener("click", function () {
+    document.getElementById("invite-dialog").showModal();
+  });
+
+  document.getElementById("invite-close").addEventListener("click", function () {
+    document.getElementById("invite-dialog").close();
+  });
+
+  document.getElementById("members").addEventListener("click", function () {
+    document.getElementById("member-dialog").showModal();
+  });
+
+  document.getElementById("member-close").addEventListener("click", function () {
+    document.getElementById("member-dialog").close();
+  });
+
   document.getElementById("open-password").addEventListener("click", function () {
     var form = document.getElementById("password-form");
     form.reset();
@@ -1412,7 +1449,10 @@
       note: data.get("note") || "",
       theme: state.profile.theme || "paper",
     }).then(function (ok) {
-      if (ok) toast("左上角已更新。");
+      if (!ok) return;
+      toast("左上角已更新。");
+      var dialog = document.getElementById("desk-dialog");
+      if (dialog && dialog.open) dialog.close();
     });
   });
 

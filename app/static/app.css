@@ -1074,6 +1074,84 @@ dialog::backdrop { background: rgba(28, 25, 23, 0.5); }
   font-weight: 700;
 }
 
+.settings-list {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-row:last-child { border-bottom: 0; }
+
+button.settings-row:hover { background: var(--brand-soft); }
+
+.settings-row:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.settings-row--static { cursor: default; }
+
+.settings-row-label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-row-value {
+  min-width: 0;
+  max-width: 62%;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-row--static {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.settings-row--static .theme-bar {
+  flex: 1;
+  justify-content: flex-end;
+  margin: 0;
+}
+
+.settings-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row--account .settings-row-value {
+  max-width: none;
+  text-align: left;
+}
+
+.settings-row--account .row-actions { margin-left: auto; }
+
+.settings-row--account .btn-logout { margin-left: 8px; }
+
 .swatch {
   width: 16px;
   height: 16px;
