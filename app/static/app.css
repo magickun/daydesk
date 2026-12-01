@@ -76,6 +76,8 @@ html[data-theme="ink"] {
 *::before,
 *::after { box-sizing: border-box; }
 
+[hidden] { display: none !important; }
+
 html { scroll-behavior: smooth; }
 
 body {
@@ -209,7 +211,7 @@ button { cursor: pointer; }
   border-top: 1px solid var(--line);
 }
 
-.add-bar { margin-top: 36px; }
+.add-bar { margin: 20px 0 16px; }
 
 .sidebar-foot {
   margin-top: auto;
@@ -301,11 +303,55 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
 
 .inbox-banner p { margin: 0; font-size: 14px; color: var(--muted); }
 
-.process-inbox-wrap {
-  margin-top: 12px;
+.sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.process-inbox-wrap .btn { width: 100%; }
+.fresh-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fresh-code[hidden] { display: none; }
+
+.code-input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 16px;
+}
+
+.pair-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.pair-row .hint { flex: 1; min-width: 0; }
+
+.pair-row .btn { flex: none; }
+
+.process-inbox-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 16px;
+}
+
+.process-inbox-wrap .btn { width: auto; }
 
 .ritual-dialog {
   padding: 0;
@@ -456,8 +502,29 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
   color: var(--muted);
 }
 
+.section-head.inbox-head {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.section-head.inbox-head > div { min-width: 0; }
+
+.section-head.inbox-head .process-inbox {
+  flex: none;
+  margin-left: auto;
+}
+
 .section-head p,
 .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; font-weight: 400; }
+
+.unscheduled-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
 
 .stack { display: flex; flex-direction: column; gap: 8px; }
 ul.stack { list-style: none; margin: 0; padding: 0; }
@@ -622,6 +689,10 @@ ul.stack { list-style: none; margin: 0; padding: 0; }
   gap: 12px;
   margin-bottom: 20px;
 }
+
+.form-grid > .btn { justify-self: start; }
+.form-grid > .row-actions,
+.form-grid > .check { grid-column: 1 / -1; }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
 .field[hidden] { display: none; }

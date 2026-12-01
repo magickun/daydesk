@@ -100,14 +100,6 @@
   function updateInboxChrome() {
     if (!state) return;
     var count = state.inbox.length;
-    var banner = document.getElementById("inbox-banner");
-    var bannerText = document.getElementById("inbox-banner-text");
-    if (banner && bannerText) {
-      banner.hidden = !count;
-      bannerText.textContent = count
-        ? "收集箱里有 " + count + " 条还没分流。白天只抓取就好，有空再处理。"
-        : "";
-    }
     document.querySelectorAll(".process-inbox").forEach(function (btn) {
       btn.hidden = !count;
     });
@@ -283,14 +275,8 @@
     try { localStorage.setItem("daydesk-theme", profile.theme || "paper"); } catch (e) {}
     var desk = document.getElementById("desk-summary");
     if (desk) desk.textContent = profile.note ? profile.title + " · " + profile.note : profile.title;
-    var username = state.account && state.account.username;
     var account = document.getElementById("account-name");
-    if (account) account.textContent = username || "";
-    var side = document.getElementById("account-side");
-    if (side) {
-      side.hidden = !username;
-      side.textContent = username || "";
-    }
+    if (account) account.textContent = (state.account && state.account.username) || "";
     document.getElementById("sidebar-foot").textContent = "第 " + state.clock.week + " 周";
     document.getElementById("risk-note").textContent =
       "逾期，或等待别人超过 " + state.rules.wait_nudge_days + " 天";
@@ -369,7 +355,7 @@
     var edit = document.getElementById("edit-goals");
     if (host.querySelector("form") && host.querySelector("form").dataset.dirty === "1") return;
     edit.hidden = !state.goals.length;
-    edit.textContent = goalEditing ? "取消" : "改这三个结果";
+    edit.textContent = goalEditing ? "取消" : "改一下";
     clear(host);
     if (!state.goals.length || goalEditing) {
       host.appendChild(goalForm(state.goals));
@@ -395,23 +381,41 @@
     host.appendChild(stack);
   }
 
+  function goalField(index, value) {
+    var label = el("label", "field", "结果 " + (index + 1));
+    var input = document.createElement("input");
+    input.type = "text";
+    input.name = "goal";
+    input.maxLength = 80;
+    input.value = value || "";
+    input.placeholder = index === 0 ? "例如：把阶段文档交出去" : "再写一条";
+    label.appendChild(input);
+    return label;
+  }
+
+  function addGoalSlot(form, more, slots) {
+    var count = form.querySelectorAll("[name=goal]").length;
+    if (count >= slots) return;
+    form.insertBefore(goalField(count, ""), more);
+    more.hidden = count + 1 >= slots;
+    form.querySelectorAll("[name=goal]")[count].focus();
+  }
+
   function goalForm(goals) {
     var form = el("form", "form-grid");
     form.id = "goal-form";
-    var slots = state.rules.goal_slots;
-    for (var i = 0; i < slots; i += 1) {
-      var label = el("label", "field", "结果 " + (i + 1));
-      var input = document.createElement("input");
-      input.type = "text";
-      input.name = "goal";
-      input.maxLength = 80;
-      input.value = goals[i] ? goals[i].title : "";
-      input.placeholder = i === 0 ? "例如：把阶段文档交出去" : "可以空着";
-      label.appendChild(input);
-      form.appendChild(label);
-    }
-    form.appendChild(button("btn btn-primary", state.goals.length ? "保存这三个结果" : "写下本周要交的"));
-    form.lastChild.type = "submit";
+    var slots = state.rules.goal_slots || 3;
+    var filled = goals.filter(function (goal) { return goal && goal.title; });
+    var count = Math.max(1, Math.min(slots, filled.length));
+    for (var i = 0; i < count; i += 1) form.appendChild(goalField(i, filled[i] && filled[i].title));
+    var more = button("btn btn-ghost", "再加一个");
+    more.type = "button";
+    more.hidden = count >= slots;
+    more.addEventListener("click", function () { addGoalSlot(form, more, slots); });
+    form.appendChild(more);
+    var submit = button("btn btn-primary", goals.length ? "保存" : "写下本周要交的");
+    submit.type = "submit";
+    form.appendChild(submit);
     return form;
   }
 
@@ -599,7 +603,9 @@
       return;
     }
     host.hidden = false;
-    host.appendChild(el("p", "hint", "点一下，就排进这一天接下来的一小时。"));
+    var when = day && day.weekday ? day.weekday : "这一天";
+    host.appendChild(el("p", "unscheduled-title", "还没排进" + when));
+    host.appendChild(el("p", "hint", "下面是还没排时间的待办。点一下，就占上" + when + "接下来的一小时。"));
     var row = el("div", "chip-row");
     items.forEach(function (todo) {
       row.appendChild(button("btn btn-quiet", todo.title, { "data-place": todo.id }));
@@ -704,17 +710,38 @@
     if (form.dataset.dirty === "1") return;
     var fields = document.getElementById("weekly-fields");
     clear(fields);
-    for (var i = 0; i < state.rules.goal_slots; i += 1) {
+    var slots = state.rules.goal_slots || 3;
+    var filled = (state.weekly.next_goals || []).filter(function (title) { return title; });
+    var count = Math.max(1, Math.min(slots, filled.length));
+    for (var i = 0; i < count; i += 1) {
       var label = el("label", "field", "目标 " + (i + 1));
       var input = document.createElement("input");
       input.type = "text";
       input.name = "goal";
       input.maxLength = 80;
-      input.value = state.weekly.next_goals[i] || "";
-      input.placeholder = i === 0 ? "例如：把阶段文档交出去" : "可以空着";
+      input.value = filled[i] || "";
+      input.placeholder = i === 0 ? "例如：把阶段文档交出去" : "再写一条";
       label.appendChild(input);
       fields.appendChild(label);
     }
+    var more = button("btn btn-ghost", "再加一个");
+    more.type = "button";
+    more.hidden = count >= slots;
+    more.addEventListener("click", function () {
+      var n = fields.querySelectorAll("[name=goal]").length;
+      if (n >= slots) return;
+      var extra = el("label", "field", "目标 " + (n + 1));
+      var box = document.createElement("input");
+      box.type = "text";
+      box.name = "goal";
+      box.maxLength = 80;
+      box.placeholder = "再写一条";
+      extra.appendChild(box);
+      fields.insertBefore(extra, more);
+      more.hidden = n + 1 >= slots;
+      box.focus();
+    });
+    fields.appendChild(more);
   }
 
   function fillPlain(id, lines, empty, marked) {
@@ -1028,7 +1055,7 @@
   });
 
   function bindInboxRitual() {
-    ["start-inbox-ritual", "start-inbox-ritual-sparks", "daily-start-ritual", "inbox-banner-ritual"].forEach(function (id) {
+    ["start-inbox-ritual", "start-inbox-ritual-sparks", "daily-start-ritual"].forEach(function (id) {
       var node = document.getElementById(id);
       if (node) node.addEventListener("click", openInboxRitual);
     });
@@ -1289,8 +1316,8 @@
     var summary = document.getElementById("invite-summary");
     if (summary) summary.textContent = openCount ? openCount + " 张未使用" : "还没有未使用的码";
     (items || []).forEach(function (item) {
-      var card = el("article", "card");
-      card.appendChild(el("p", "hint", inviteLabel(item)));
+      var row = el("div", "pair-row");
+      row.appendChild(el("p", "hint", inviteLabel(item)));
       if (item.status === "open") {
         var btn = el("button", "btn btn-quiet", "作废");
         btn.type = "button";
@@ -1299,9 +1326,9 @@
             if (err.message !== "请先登录") toast(err.message || "没能作废");
           });
         });
-        card.appendChild(btn);
+        row.appendChild(btn);
       }
-      list.appendChild(card);
+      list.appendChild(row);
     });
   }
 
@@ -1345,10 +1372,10 @@
       return;
     }
     others.forEach(function (item) {
-      var card = el("article", "card");
+      var row = el("div", "pair-row");
       var label = item.username;
       if (item.must_change_password) label += " · 还没改临时密码";
-      card.appendChild(el("p", "hint", label));
+      row.appendChild(el("p", "hint", label));
       var btn = el("button", "btn btn-quiet", "生成临时密码");
       btn.type = "button";
       btn.addEventListener("click", function () {
@@ -1367,8 +1394,8 @@
           if (err.message !== "请先登录") toast(err.message || "没能生成");
         });
       });
-      card.appendChild(btn);
-      list.appendChild(card);
+      row.appendChild(btn);
+      list.appendChild(row);
     });
   }
 

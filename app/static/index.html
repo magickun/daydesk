@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=6">
+  <link rel="stylesheet" href="/static/app.css?v=10">
 </head>
 <body>
   <a class="skip" href="#main">跳到内容</a>
@@ -25,7 +25,6 @@
       <div class="brand">
         <p class="brand-mark" id="site-name">Daydesk</p>
         <p class="brand-sub" id="site-note" hidden></p>
-        <p class="brand-sub" id="account-side" hidden></p>
       </div>
       <ul class="nav-list">
         <li><button class="nav-btn" type="button" data-go="today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>今天</button></li>
@@ -54,10 +53,6 @@
             <button class="btn btn-primary" type="submit">收下</button>
           </div>
         </form>
-        <div class="inbox-banner zone zone--inbox" id="inbox-banner" hidden>
-          <p id="inbox-banner-text">收集箱里还有条目没分流。</p>
-          <button type="button" class="btn btn-primary" id="inbox-banner-ritual">开始处理收集箱</button>
-        </div>
         <div class="today-bento">
           <section class="section zone zone--task today-bento__tasks" aria-labelledby="top3-title">
             <div class="section-head">
@@ -67,14 +62,14 @@
             <div class="stack stack-tasks" id="top3"></div>
           </section>
           <section class="panel zone zone--inbox today-bento__inbox" aria-labelledby="inbox-title">
-            <div class="section-head">
-              <h2 id="inbox-title">收集箱</h2>
-              <p id="inbox-count"></p>
-            </div>
-            <ul class="stack" id="inbox"></ul>
-            <div class="process-inbox-wrap">
+            <div class="section-head inbox-head">
+              <div>
+                <h2 id="inbox-title">收集箱</h2>
+                <p id="inbox-count"></p>
+              </div>
               <button type="button" class="btn btn-primary process-inbox" id="start-inbox-ritual" hidden>开始处理收集箱</button>
             </div>
+            <ul class="stack" id="inbox"></ul>
           </section>
         </div>
         <section class="section zone zone--risk" aria-labelledby="risk-title">
@@ -95,7 +90,7 @@
           <section class="panel zone zone--goal" aria-labelledby="goals-title">
             <div class="section-head">
               <h2 id="goals-title">本周要交出去的</h2>
-              <p>三个结果</p>
+              <p>写一条就够，最多三条</p>
               <button class="btn btn-ghost" type="button" id="edit-goals" hidden>改这三个结果</button>
             </div>
             <div id="goals"></div>
@@ -133,7 +128,7 @@
             <label for="todo-goal">挂到本周目标</label>
             <select name="goal" id="todo-goal"></select>
             <p class="hint" id="goal-hint"></p>
-            <button class="btn btn-ghost" type="button" id="goal-jump" data-go="today" hidden>去写下本周三个结果</button>
+            <button class="btn btn-ghost" type="button" id="goal-jump" data-go="today" hidden>去写下本周要交的</button>
           </div>
           <label class="field">截止日期
             <input name="due" type="date">
@@ -468,14 +463,17 @@
         </div>
         <button class="btn btn-quiet" type="button" id="invite-close">关闭</button>
       </div>
-      <p class="hint">发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
-      <div class="row-actions">
-        <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
+      <div class="sheet-stack">
+        <p class="hint">发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
+        <div class="row-actions">
+          <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
+        </div>
+        <div class="fresh-code" id="invite-fresh" hidden>
+          <p class="hint">刚生成的邀请码。离开这个页面后就不再显示。</p>
+          <input id="invite-fresh-code" class="code-input" readonly>
+        </div>
+        <div class="stack" id="invite-list"></div>
       </div>
-      <label class="field" id="invite-fresh" hidden>刚生成的邀请码。离开这个页面后就不再显示。
-        <input id="invite-fresh-code" readonly>
-      </label>
-      <div class="stack" id="invite-list"></div>
     </div>
   </dialog>
   <dialog id="member-dialog">
@@ -542,6 +540,6 @@
     </div>
   </dialog>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>
