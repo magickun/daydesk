@@ -398,12 +398,16 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
 .capture:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   padding: 0 18px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);
+  text-decoration: none;
   transition: background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
 }
 
@@ -427,6 +431,12 @@ h2 { font-size: 1.125rem; line-height: 1.35; }
   border-color: #fecdd3;
 }
 .btn-danger:hover { background: var(--danger-soft); }
+.btn-logout {
+  background: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+.btn-logout:hover { filter: brightness(1.05); transform: translateY(-1px); }
 
 .btn:active { transform: scale(0.98); }
 

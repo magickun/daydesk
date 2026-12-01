@@ -281,9 +281,13 @@
       btn.setAttribute("aria-pressed", btn.getAttribute("data-theme-pick") === profile.theme ? "true" : "false");
     });
     try { localStorage.setItem("daydesk-theme", profile.theme || "paper"); } catch (e) {}
+    var username = state.account && state.account.username;
     var account = document.getElementById("account-name");
-    if (account && state.account && state.account.username) {
-      account.textContent = "当前账号 " + state.account.username;
+    if (account) account.textContent = username ? "当前账号 " + username : "当前账号";
+    var side = document.getElementById("account-side");
+    if (side) {
+      side.hidden = !username;
+      side.textContent = username || "";
     }
     document.getElementById("sidebar-foot").textContent = "第 " + state.clock.week + " 周";
     document.getElementById("risk-note").textContent =
@@ -780,6 +784,8 @@
     }).then(function (ok) {
       if (!ok) return;
       form.reset();
+      var dialog = form.closest("dialog");
+      if (dialog && dialog.id === "password-dialog" && dialog.open) dialog.close();
       toast("密码已换好。");
     });
   }
@@ -1372,6 +1378,18 @@
     });
   }
 
+  document.getElementById("open-password").addEventListener("click", function () {
+    var form = document.getElementById("password-form");
+    form.reset();
+    document.getElementById("password-dialog").showModal();
+    var first = form.querySelector("input");
+    if (first) first.focus();
+  });
+
+  document.getElementById("password-close").addEventListener("click", function () {
+    document.getElementById("password-dialog").close();
+  });
+
   document.getElementById("password-form").addEventListener("submit", function (event) {
     event.preventDefault();
     submitPassword(event.target);
@@ -1384,18 +1402,6 @@
 
   document.getElementById("password-gate").addEventListener("cancel", function (event) {
     event.preventDefault();
-  });
-
-  document.getElementById("password-gate-logout").addEventListener("click", function () {
-    fetch("/api/logout", { method: "POST" }).then(function () {
-      window.location.href = "/login";
-    });
-  });
-
-  document.getElementById("logout").addEventListener("click", function () {
-    fetch("/api/logout", { method: "POST" }).then(function () {
-      window.location.href = "/login";
-    });
   });
 
   document.getElementById("name-form").addEventListener("submit", function (event) {

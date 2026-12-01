@@ -195,6 +195,28 @@ def test_login_gates_the_api(tmp_path, monkeypatch):
         assert locked.get("/api/board").status_code == 401
 
 
+def test_logout_link_ends_the_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "logout.db"))
+    monkeypatch.setenv("DAYDESK_TOKEN", "")
+    _allow_admin(monkeypatch)
+    with TestClient(app) as client:
+        registered = client.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
+        )
+        assert registered.status_code == 204
+        page = client.get("/")
+        assert 'href="/logout"' in page.text
+        left = client.get("/logout", follow_redirects=False, headers={"x-forwarded-proto": "https"})
+        assert left.status_code == 302
+        assert left.headers["location"] == "/login"
+        cleared = left.headers["set-cookie"].lower()
+        assert "max-age=0" in cleared
+        assert "secure" in cleared
+        assert client.get("/api/board").status_code == 401
+        assert client.get("/login", follow_redirects=False).status_code == 200
+
+
 def test_desks_stay_separate(client):
     created = client.post("/api/todos", json={"title": "只有昆看得到"})
     todo_id = created.json()["todos"][0]["id"]

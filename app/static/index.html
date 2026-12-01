@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
   <a class="skip" href="#main">跳到内容</a>
@@ -25,6 +25,7 @@
       <div class="brand">
         <p class="brand-mark" id="site-name">Daydesk</p>
         <p class="brand-sub" id="site-note" hidden></p>
+        <p class="brand-sub" id="account-side" hidden></p>
       </div>
       <ul class="nav-list">
         <li><button class="nav-btn" type="button" data-go="today" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>今天</button></li>
@@ -405,20 +406,10 @@
             <h2 id="account-title">账号</h2>
             <p id="account-name">当前账号</p>
           </div>
-          <form class="card form-grid" id="password-form">
-            <label class="field">现在的密码
-              <input name="current" type="password" required minlength="6" autocomplete="current-password">
-            </label>
-            <label class="field">新密码
-              <input name="next" type="password" required minlength="6" autocomplete="new-password">
-            </label>
-            <label class="field">再输入一次新密码
-              <input name="again" type="password" required minlength="6" autocomplete="new-password">
-            </label>
-            <p class="hint">改完之后，其他设备上的登录会退出。</p>
-            <div><button class="btn btn-primary" type="submit">改密码</button></div>
-          </form>
-          <button class="btn btn-quiet" type="button" id="logout">退出登录</button>
+          <div class="row-actions">
+            <button class="btn btn-quiet" type="button" id="open-password">修改密码</button>
+            <a class="btn btn-logout" id="logout" href="/logout">退出登录</a>
+          </div>
         </section>
       </section>
     </main>
@@ -470,6 +461,30 @@
       <form id="piece-form" class="form-grid"></form>
     </div>
   </dialog>
+  <dialog id="password-dialog">
+    <div class="sheet zone zone--settings">
+      <div class="sheet-head">
+        <div>
+          <p class="kicker">账号</p>
+          <h2 class="piece-title">修改密码</h2>
+        </div>
+        <button class="btn btn-quiet" type="button" id="password-close">关闭</button>
+      </div>
+      <form id="password-form" class="form-grid">
+        <label class="field">现在的密码
+          <input name="current" type="password" required minlength="6" autocomplete="current-password">
+        </label>
+        <label class="field">新密码
+          <input name="next" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <label class="field">再输入一次新密码
+          <input name="again" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <p class="hint">改完之后，其他设备上的登录会退出。</p>
+        <div><button class="btn btn-primary" type="submit">改密码</button></div>
+      </form>
+    </div>
+  </dialog>
   <dialog id="password-gate">
     <div class="sheet zone zone--settings">
       <p class="kicker">先换密码</p>
@@ -487,12 +502,12 @@
         </label>
         <div class="row-actions">
           <button class="btn btn-primary" type="submit">换成新密码</button>
-          <button class="btn btn-quiet" type="button" id="password-gate-logout">退出登录</button>
+          <a class="btn btn-quiet" id="password-gate-logout" href="/logout">退出登录</a>
         </div>
       </form>
     </div>
   </dialog>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

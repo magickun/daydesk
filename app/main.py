@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app import store
 
 STATIC = Path(__file__).resolve().parent / "static"
-PUBLIC_PATHS = {"/login", "/api/login", "/api/register", "/api/logout", "/api/auth", "/api/health", "/favicon.ico"}
+PUBLIC_PATHS = {"/login", "/logout", "/api/login", "/api/register", "/api/logout", "/api/auth", "/api/health", "/favicon.ico"}
 
 
 def _db_path() -> str:
@@ -25,16 +25,31 @@ def _user_id(request: Request) -> int | None:
     return store.user_for_session(request.cookies.get("daydesk_session", ""))
 
 
+def _cookie_secure(request: Request) -> bool:
+    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+
+
 def _set_session(response: Response, request: Request, token: str) -> Response:
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(
         "daydesk_session",
         token,
         max_age=60 * 60 * 24 * 30,
         httponly=True,
         samesite="lax",
-        secure=secure,
+        secure=_cookie_secure(request),
         path="/",
+    )
+    return response
+
+
+def _clear_session(response: Response, request: Request) -> Response:
+    store.logout(request.cookies.get("daydesk_session", ""))
+    response.delete_cookie(
+        "daydesk_session",
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=_cookie_secure(request),
     )
     return response
 
@@ -85,6 +100,8 @@ def _password_change_allowed(scope) -> bool:
     if path == "/api/board" and method == "GET":
         return True
     if path == "/api/account/password" and method == "POST":
+        return True
+    if path == "/logout" and method == "GET":
         return True
     return path == "/api/logout" and method == "POST"
 
@@ -368,10 +385,12 @@ def post_reset_password(user_id: int):
 
 @app.post("/api/logout", status_code=204)
 def logout(request: Request):
-    store.logout(request.cookies.get("daydesk_session", ""))
-    response = Response(status_code=204)
-    response.delete_cookie("daydesk_session", path="/")
-    return response
+    return _clear_session(Response(status_code=204), request)
+
+
+@app.get("/logout")
+def logout_page(request: Request):
+    return _clear_session(RedirectResponse("/login", status_code=302), request)
 
 
 @app.get("/")
