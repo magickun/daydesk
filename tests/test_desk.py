@@ -7,14 +7,20 @@ from app import store
 from app.main import app
 
 
+def _allow_admin(monkeypatch):
+    monkeypatch.setenv("DAYDESK_ADMIN_USER", "kun")
+    monkeypatch.setenv("DAYDESK_ADMIN_TOKEN", "admin-token")
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "daydesk.db"))
     monkeypatch.setenv("DAYDESK_TOKEN", "")
+    _allow_admin(monkeypatch)
     with TestClient(app) as test_client:
         registered = test_client.post(
             "/api/register",
-            json={"username": "kun", "password": "secret-pass"},
+            json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
         )
         assert registered.status_code == 204
         yield test_client
@@ -172,13 +178,19 @@ def test_weekly_routine_repeats_on_that_weekday(client):
 def test_login_gates_the_api(tmp_path, monkeypatch):
     monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "locked.db"))
     monkeypatch.setenv("DAYDESK_TOKEN", "")
+    _allow_admin(monkeypatch)
     with TestClient(app) as locked:
         assert locked.get("/api/health").status_code == 200
         assert locked.get("/api/board").status_code == 401
         assert locked.get("/", follow_redirects=False).status_code == 302
         assert locked.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 401
-        assert locked.post("/api/register", json={"username": "kun", "password": "secret-pass"}).status_code == 204
-        assert locked.get("/api/board").json()["account"]["username"] == "kun"
+        assert locked.post("/api/register", json={"username": "kun", "password": "secret-pass"}).status_code == 401
+        assert locked.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
+        ).status_code == 204
+        account = locked.get("/api/board").json()["account"]
+        assert account == {"username": "kun", "admin": True}
         assert locked.post("/api/logout").status_code == 204
         assert locked.get("/api/board").status_code == 401
 
@@ -186,7 +198,12 @@ def test_login_gates_the_api(tmp_path, monkeypatch):
 def test_desks_stay_separate(client):
     created = client.post("/api/todos", json={"title": "只有昆看得到"})
     todo_id = created.json()["todos"][0]["id"]
-    switched = client.post("/api/register", json={"username": "lin", "password": "another-pass"})
+    invite = client.post("/api/invites")
+    assert invite.status_code == 200
+    switched = client.post(
+        "/api/register",
+        json={"username": "lin", "password": "another-pass", "invite": invite.json()["code"]},
+    )
     assert switched.status_code == 204
     body = client.get("/api/board").json()
     assert body["account"]["username"] == "lin"
@@ -203,6 +220,7 @@ def test_first_account_claims_the_old_desk(tmp_path, monkeypatch):
     db = tmp_path / "daydesk.db"
     monkeypatch.setenv("DAYDESK_DB", str(db))
     monkeypatch.setenv("DAYDESK_TOKEN", "secret-token")
+    _allow_admin(monkeypatch)
     conn = sqlite3.connect(db)
     store._migrate(conn)
     conn.execute(
@@ -216,18 +234,143 @@ def test_first_account_claims_the_old_desk(tmp_path, monkeypatch):
     conn.commit()
     conn.close()
     with TestClient(app) as first:
-        assert first.get("/api/auth").json() == {"claim_legacy": True, "claim_token": True}
-        refused = first.post("/api/register", json={"username": "kun", "password": "secret-pass"})
+        assert first.get("/api/auth").json() == {"claim_legacy": True, "claim_token": True, "needs_admin": True}
+        refused = first.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
+        )
         assert refused.status_code == 401
         assert db.exists()
         claimed = first.post(
             "/api/register",
-            json={"username": "kun", "password": "secret-pass", "token": "secret-token"},
+            json={
+                "username": "kun",
+                "password": "secret-pass",
+                "token": "secret-token",
+                "admin_token": "admin-token",
+            },
         )
         assert claimed.status_code == 204
         assert first.get("/api/board").json()["todos"][0]["title"] == "原来的待办"
         assert not db.exists()
         assert (tmp_path / "desks" / "1.db").exists()
-        other = first.post("/api/register", json={"username": "lin", "password": "another-pass"})
+        invite = first.post("/api/invites")
+        other = first.post(
+            "/api/register",
+            json={"username": "lin", "password": "another-pass", "invite": invite.json()["code"]},
+        )
         assert other.status_code == 204
         assert first.get("/api/board").json()["todos"] == []
+
+
+def test_invite_is_required_and_single_use(client):
+    blocked = client.post("/api/register", json={"username": "lin", "password": "another-pass"})
+    assert blocked.status_code == 400
+    assert "邀请码" in blocked.json()["detail"]
+    created = client.post("/api/invites")
+    code = created.json()["code"]
+    assert "code" not in client.get("/api/invites").json()[0]
+    joined = client.post("/api/register", json={"username": "lin", "password": "another-pass", "invite": code})
+    assert joined.status_code == 204
+    assert client.get("/api/board").json()["account"]["admin"] is False
+    assert client.post("/api/invites").status_code == 403
+    reused = client.post("/api/register", json={"username": "wei", "password": "another-pass", "invite": code})
+    assert reused.status_code == 400
+
+
+def test_stranger_cannot_take_admin(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "daydesk.db"))
+    monkeypatch.setenv("DAYDESK_TOKEN", "")
+    _allow_admin(monkeypatch)
+    with TestClient(app) as first:
+        early = first.post("/api/register", json={"username": "lin", "password": "another-pass"})
+        assert early.status_code == 400
+        wrong = first.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "admin_token": "nope"},
+        )
+        assert wrong.status_code == 401
+        assert first.get("/api/auth").json()["needs_admin"] is True
+
+
+def test_repeating_todo_comes_back_after_it_is_done(client):
+    today = client.get("/api/board").json()["clock"]["today"]
+    created = client.post("/api/todos", json={"title": "写周报", "due_date": today, "repeat": "weekly"})
+    todo_id = created.json()["todos"][0]["id"]
+    done = client.post(f"/api/todos/{todo_id}/done")
+    body = done.json()
+    assert "写周报" in body["daily"]["report"]
+    nxt = next(item for item in body["todos"] if item["status"] == "open")
+    assert nxt["repeat"] == "weekly"
+    assert nxt["due_date"] == nxt["start_date"]
+    assert nxt["due_date"] > today
+    assert nxt["id"] not in [item["id"] for item in body["top3"]]
+    removed = client.post(f"/api/todos/{nxt['id']}/drop")
+    assert [item for item in removed.json()["todos"] if item["status"] == "open"] == []
+
+
+def test_steps_finish_the_todo_and_return_next_time(client):
+    created = client.post("/api/todos", json={"title": "准备会议", "repeat": "weekly"})
+    todo_id = created.json()["todos"][0]["id"]
+    client.post(f"/api/todos/{todo_id}/steps", json={"title": "列议程"})
+    second = client.post(f"/api/todos/{todo_id}/steps", json={"title": "发通知"})
+    todo = next(item for item in second.json()["todos"] if item["id"] == todo_id)
+    half = client.post(f"/api/todos/{todo_id}/steps/{todo['steps'][0]['id']}")
+    still = next(item for item in half.json()["todos"] if item["id"] == todo_id)
+    assert still["status"] == "open"
+    assert still["steps"][0]["done"] is True
+    finished = client.post(f"/api/todos/{todo_id}/steps/{todo['steps'][1]['id']}")
+    spawned = next(item for item in finished.json()["todos"] if item["status"] == "open")
+    assert spawned["title"] == "准备会议"
+    assert [step["title"] for step in spawned["steps"]] == ["列议程", "发通知"]
+    assert [step["done"] for step in spawned["steps"]] == [False, False]
+
+
+def test_later_todo_stays_out_of_today(client):
+    from datetime import date, timedelta
+
+    today = client.get("/api/board").json()["clock"]["today"]
+    year, month, day = [int(part) for part in today.split("-")]
+    tomorrow = (date(year, month, day) + timedelta(days=1)).isoformat()
+    refused = client.post("/api/todos", json={"title": "日期反了", "start_date": tomorrow, "due_date": today})
+    assert refused.status_code == 400
+    created = client.post("/api/todos", json={"title": "明天再看", "start_date": tomorrow, "due_date": tomorrow})
+    body = created.json()
+    assert body["top3"] == []
+    todo = body["todos"][0]
+    assert todo["kind"] == "later"
+    shown = client.post(f"/api/todos/{todo['id']}/show")
+    assert shown.json()["top3"][0]["title"] == "明天再看"
+
+
+def test_unscheduled_todo_leaves_the_day_once_placed(client):
+    today = client.get("/api/board").json()["clock"]["today"]
+    created = client.post("/api/todos", json={"title": "排进日程", "due_date": today})
+    todo_id = created.json()["todos"][0]["id"]
+    day = next(item for item in created.json()["days"] if item["is_today"])
+    assert day["unscheduled"] == [{"id": todo_id, "title": "排进日程"}]
+    placed = client.post(
+        "/api/blocks",
+        json={"day": today, "start": "10:00", "end": "11:00", "title": "排进日程", "todo_id": todo_id},
+    )
+    day = next(item for item in placed.json()["days"] if item["is_today"])
+    assert day["unscheduled"] == []
+    assert day["blocks"][0]["todo_id"] == todo_id
+
+
+def test_configured_user_becomes_admin_on_startup(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAYDESK_DB", str(tmp_path / "daydesk.db"))
+    monkeypatch.setenv("DAYDESK_TOKEN", "")
+    _allow_admin(monkeypatch)
+    with TestClient(app) as first:
+        assert first.post(
+            "/api/register",
+            json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
+        ).status_code == 204
+    conn = sqlite3.connect(tmp_path / "accounts.db")
+    conn.execute("UPDATE users SET is_admin = 0")
+    conn.commit()
+    conn.close()
+    with TestClient(app) as again:
+        assert again.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 204
+        assert again.get("/api/board").json()["account"]["admin"] is True

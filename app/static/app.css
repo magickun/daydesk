@@ -1217,6 +1217,14 @@ dialog::backdrop { background: rgba(28, 25, 23, 0.5); }
   .week-pick { width: 100%; }
 }
 
+.todo-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.todo-step { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.todo-step .is-done { color: var(--muted); text-decoration: line-through; }
+.todo-step-add { display: flex; gap: 8px; margin-top: 8px; }
+.todo-step-add input { flex: 1; min-width: 0; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+#unscheduled { margin: 0 0 14px; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition: none !important;

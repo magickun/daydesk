@@ -81,9 +81,19 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 class TodoIn(BaseModel):
     title: str
     due_date: str | None = None
+    start_date: str | None = None
     goal_id: int | None = None
     priority: str = "normal"
     waiting: bool = False
+    repeat: str = ""
+
+
+class LaterIn(BaseModel):
+    date: str
+
+
+class StepIn(BaseModel):
+    title: str
 
 
 class SparkIn(BaseModel):
@@ -148,6 +158,8 @@ class AuthIn(BaseModel):
     username: str
     password: str
     token: str = ""
+    invite: str = ""
+    admin_token: str = ""
 
 
 def _call(fn, *args):
@@ -155,6 +167,8 @@ def _call(fn, *args):
         return fn(*args)
     except store.AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except store.Forbidden as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except store.DeskError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -177,7 +191,16 @@ def get_board():
 
 @app.post("/api/todos")
 def post_todo(body: TodoIn):
-    return _call(store.create_todo, body.title, body.due_date, body.goal_id, body.priority, body.waiting)
+    return _call(
+        store.create_todo,
+        body.title,
+        body.due_date,
+        body.goal_id,
+        body.priority,
+        body.waiting,
+        body.start_date,
+        body.repeat,
+    )
 
 
 @app.post("/api/todos/{todo_id}/done")
@@ -193,6 +216,31 @@ def post_postpone(todo_id: int):
 @app.post("/api/todos/{todo_id}/drop")
 def post_drop(todo_id: int):
     return _call(store.drop_todo, todo_id)
+
+
+@app.post("/api/todos/{todo_id}/later")
+def post_later(todo_id: int, body: LaterIn):
+    return _call(store.defer_todo, todo_id, body.date)
+
+
+@app.post("/api/todos/{todo_id}/show")
+def post_show(todo_id: int):
+    return _call(store.show_todo, todo_id)
+
+
+@app.post("/api/todos/{todo_id}/steps")
+def post_step(todo_id: int, body: StepIn):
+    return _call(store.add_step, todo_id, body.title)
+
+
+@app.post("/api/todos/{todo_id}/steps/{step_id}")
+def post_toggle_step(todo_id: int, step_id: int):
+    return _call(store.toggle_step, todo_id, step_id)
+
+
+@app.delete("/api/todos/{todo_id}/steps/{step_id}")
+def remove_step(todo_id: int, step_id: int):
+    return _call(store.delete_step, todo_id, step_id)
 
 
 @app.post("/api/sparks")
@@ -252,8 +300,23 @@ def put_profile(body: ProfileIn):
 
 @app.post("/api/register", status_code=204)
 def register(body: AuthIn, request: Request):
-    token = _call(store.register, body.username, body.password, body.token)
+    token = _call(store.register, body.username, body.password, body.token, body.invite, body.admin_token)
     return _set_session(Response(status_code=204), request, token)
+
+
+@app.get("/api/invites")
+def get_invites():
+    return _call(store.list_invites)
+
+
+@app.post("/api/invites")
+def post_invite():
+    return _call(store.create_invite)
+
+
+@app.post("/api/invites/{invite_id}/revoke")
+def post_revoke_invite(invite_id: int):
+    return _call(store.revoke_invite, invite_id)
 
 
 @app.post("/api/login", status_code=204)

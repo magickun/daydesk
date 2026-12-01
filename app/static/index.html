@@ -115,6 +115,7 @@
           <button class="btn btn-quiet" type="button" aria-pressed="false" data-filter="today">今天</button>
           <button class="btn btn-quiet" type="button" aria-pressed="false" data-filter="late">逾期</button>
           <button class="btn btn-quiet" type="button" aria-pressed="false" data-filter="wait">等待别人</button>
+          <button class="btn btn-quiet" type="button" aria-pressed="false" data-filter="later">以后</button>
           <button class="btn btn-quiet" type="button" aria-pressed="false" data-filter="done">已完成</button>
         </div>
         <div class="zone zone--task zone--list">
@@ -136,6 +137,18 @@
           <label class="field">截止日期
             <input name="due" type="date">
           </label>
+          <label class="field">从哪天开始出现
+            <input name="start" type="date">
+          </label>
+          <label class="field">重复
+            <select name="repeat">
+              <option value="">不重复</option>
+              <option value="daily">每天</option>
+              <option value="weekly">每周</option>
+              <option value="monthly">每月</option>
+            </select>
+          </label>
+          <p class="hint" style="grid-column:1/-1">开始日留空就现在出现。选了以后的日子，那天之前不进今天的三件。重复的做完后，下一次会自己再出现。</p>
           <label class="field">优先级
             <select name="priority">
               <option value="normal">普通</option>
@@ -198,6 +211,7 @@
           </div>
         </header>
         <div class="week zone zone--time" id="week" role="list"></div>
+        <div id="unscheduled" hidden></div>
         <form class="card form-grid cols-2 zone zone--time" id="block-form">
           <label class="field">开始
             <input name="start" type="time" required value="16:00">
@@ -234,6 +248,8 @@
             <div>
               <h2>今天完成的</h2>
               <ul class="prefill" id="daily-done"></ul>
+              <button class="btn btn-quiet" type="button" id="copy-daily">复制今日完成</button>
+              <textarea id="daily-report-box" hidden readonly></textarea>
             </div>
           </li>
           <li class="step-open zone zone--review zone--warn" id="daily-open-step" data-keep>
@@ -359,6 +375,19 @@
             <button type="button" data-theme-pick="stone"><span class="swatch swatch-stone" aria-hidden="true"></span>青石</button>
             <button type="button" data-theme-pick="ink"><span class="swatch swatch-ink" aria-hidden="true"></span>墨蓝</button>
           </div>
+        </section>
+        <section class="section zone zone--settings" id="invites" hidden aria-labelledby="invite-title">
+          <div class="section-head">
+            <h2 id="invite-title">邀请</h2>
+            <p>发给别人的码只用一次，注册成功后就失效。七天内没用也会过期。</p>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-primary" type="button" id="invite-create">生成邀请码</button>
+          </div>
+          <label class="field" id="invite-fresh" hidden>刚生成的邀请码。离开这个页面后就不再显示。
+            <input id="invite-fresh-code" readonly>
+          </label>
+          <div class="stack" id="invite-list"></div>
         </section>
         <section class="section zone zone--settings" aria-labelledby="account-title">
           <div class="section-head">

@@ -25,6 +25,12 @@
       <label class="field">密码
         <input name="password" type="password" required minlength="6" autocomplete="current-password">
       </label>
+      <label class="field" id="admin-field" hidden>管理员口令
+        <input name="admin_token" type="password" autocomplete="off">
+      </label>
+      <label class="field" id="invite-field" hidden>邀请码
+        <input name="invite" type="text" autocomplete="off">
+      </label>
       <label class="field" id="token-field" hidden>原来的口令
         <input name="token" type="password" autocomplete="off">
       </label>
@@ -38,17 +44,21 @@
   <script>
     var mode = "login";
     var claimToken = false;
+    var needsAdmin = false;
 
     function showMode() {
       document.getElementById("submit-btn").textContent = mode === "login" ? "进入" : "注册并进入";
       document.getElementById("switch-mode").textContent = mode === "login" ? "注册一个" : "已有账号，去登录";
       document.querySelector("[name=password]").setAttribute("autocomplete", mode === "login" ? "current-password" : "new-password");
+      document.getElementById("admin-field").hidden = !(mode === "register" && needsAdmin);
+      document.getElementById("invite-field").hidden = !(mode === "register" && !needsAdmin);
       document.getElementById("token-field").hidden = !(mode === "register" && claimToken);
       document.getElementById("login-error").hidden = true;
     }
 
     fetch("/api/auth").then(function (res) { return res.json(); }).then(function (body) {
       claimToken = !!(body && body.claim_token);
+      needsAdmin = !!(body && body.needs_admin);
       showMode();
     });
 
@@ -73,7 +83,9 @@
         body: JSON.stringify({
           username: data.username,
           password: data.password,
-          token: data.token || ""
+          token: data.token || "",
+          invite: data.invite || "",
+          admin_token: data.admin_token || ""
         })
       }).then(function (res) {
         if (res.status === 204) {

@@ -79,6 +79,7 @@
       else btn.removeAttribute("aria-current");
     });
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
+    if (view === "settings") loadInvites();
   }
 
   function kept(id) {
@@ -193,6 +194,8 @@
     (todo.actions || []).forEach(function (action) {
       if (action === "done") row.appendChild(button("btn btn-quiet", "完成", { "data-done": todo.id }));
       if (action === "postpone") row.appendChild(button("btn btn-quiet", "放到明天", { "data-postpone": todo.id }));
+      if (action === "later") row.appendChild(button("btn btn-quiet", "以后再说", { "data-later": todo.id }));
+      if (action === "show") row.appendChild(button("btn btn-quiet", "提前到今天", { "data-show": todo.id }));
       if (action === "drop") row.appendChild(button("btn btn-danger", "删掉", { "data-drop": todo.id }));
       if (action === "wait") row.appendChild(button("btn btn-quiet", "再等等", { "data-wait": "1" }));
     });
@@ -442,6 +445,8 @@
       item.hidden = false;
       item.appendChild(el("strong", null, todo.title));
       item.appendChild(metaLine(todo.meta, todo.flags));
+      if (todo.steps && todo.steps.length) item.appendChild(stepList(todo));
+      if (todo.status === "open" || todo.status === "waiting") item.appendChild(stepForm(todo));
       if (todo.actions.length) item.appendChild(actionButtons(todo));
       list.appendChild(item);
     });
@@ -450,6 +455,43 @@
     form.hidden = !todoFormOpen;
     toggle.setAttribute("aria-expanded", todoFormOpen ? "true" : "false");
     toggle.textContent = todoFormOpen ? "收起表单" : "新增待办";
+  }
+
+  function stepList(todo) {
+    var list = el("ul", "todo-steps");
+    todo.steps.forEach(function (step) {
+      var line = el("li", "todo-step");
+      line.appendChild(button("btn btn-quiet", step.done ? "已做" : "未做", {
+        "data-step": step.id,
+        "data-todo": todo.id,
+        "aria-pressed": step.done ? "true" : "false",
+      }));
+      line.appendChild(el("span", step.done ? "is-done" : "", step.title));
+      if (todo.status === "open" || todo.status === "waiting") {
+        line.appendChild(button("btn btn-quiet", "去掉", {
+          "data-step-delete": step.id,
+          "data-todo": todo.id,
+          "aria-label": "去掉步骤「" + step.title + "」",
+        }));
+      }
+      list.appendChild(line);
+    });
+    return list;
+  }
+
+  function stepForm(todo) {
+    var form = el("form", "todo-step-add");
+    form.setAttribute("data-step-add", todo.id);
+    var input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 80;
+    input.placeholder = "加一步";
+    input.setAttribute("aria-label", "给「" + todo.title + "」加一步");
+    form.appendChild(input);
+    var submit = el("button", "btn btn-quiet", "加上");
+    submit.type = "submit";
+    form.appendChild(submit);
+    return form;
   }
 
   function renderSparks() {
@@ -529,12 +571,46 @@
     });
     var chosenDay = state.days.filter(function (day) { return day.date === chosen; })[0];
     document.getElementById("block-submit").textContent = "加到" + (chosenDay ? chosenDay.weekday : "这一天");
+    renderUnscheduled(chosenDay);
     fillSelect(
       document.getElementById("block-todo"),
       state.todos.filter(function (todo) { return todo.status === "open" || todo.status === "waiting"; })
         .map(function (todo) { return { value: todo.id, label: todo.title }; }),
       "不挂"
     );
+  }
+
+  function renderUnscheduled(day) {
+    var host = document.getElementById("unscheduled");
+    if (!host) return;
+    clear(host);
+    var items = (day && day.unscheduled) || [];
+    if (!items.length) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    host.appendChild(el("p", "hint", "点一下，就排进这一天接下来的一小时。"));
+    var row = el("div", "chip-row");
+    items.forEach(function (todo) {
+      row.appendChild(button("btn btn-quiet", todo.title, { "data-place": todo.id }));
+    });
+    host.appendChild(row);
+  }
+
+  function nextHour(blocks) {
+    var startMin = 9 * 60;
+    (blocks || []).forEach(function (block) {
+      var parts = String(block.end || "").split(":");
+      if (parts.length < 2) return;
+      var end = Number(parts[0]) * 60 + Number(parts[1]);
+      if (end > startMin) startMin = end;
+    });
+    if (startMin >= 21 * 60) return null;
+    function fmt(mins) {
+      return String(Math.floor(mins / 60)).padStart(2, "0") + ":" + String(mins % 60).padStart(2, "0");
+    }
+    return { start: fmt(startMin), end: fmt(startMin + 60) };
   }
 
   function renderDaily() {
@@ -765,8 +841,78 @@
     }
     var done = event.target.closest("[data-done]");
     if (done) {
+      var finished = (state.todos || []).filter(function (todo) {
+        return String(todo.id) === done.getAttribute("data-done");
+      })[0];
       send("/api/todos/" + done.getAttribute("data-done") + "/done", "POST").then(function (ok) {
-        if (ok) toast("勾掉了。晚上的日复盘会带上这一条。");
+        if (!ok) return;
+        toast(finished && finished.repeat ? "勾掉了。下一次已经排上。" : "勾掉了。晚上的日复盘会带上这一条。");
+      });
+      return;
+    }
+    var later = event.target.closest("[data-later]");
+    if (later) {
+      if (later.parentElement.querySelector("input[type=date]")) return;
+      var source = (state.todos || []).filter(function (todo) {
+        return String(todo.id) === later.getAttribute("data-later");
+      })[0];
+      var input = document.createElement("input");
+      input.type = "date";
+      input.min = addDays(state.clock.today, 1);
+      if (source && source.due_date) input.max = source.due_date;
+      input.value = input.min;
+      later.after(input);
+      input.focus();
+      input.addEventListener("change", function () {
+        if (!input.value) return;
+        send("/api/todos/" + later.getAttribute("data-later") + "/later", "POST", { date: input.value }).then(function (ok) {
+          if (ok) toast("那天之前，它不会进今天的三件。");
+        });
+      });
+      return;
+    }
+    var showEarly = event.target.closest("[data-show]");
+    if (showEarly) {
+      send("/api/todos/" + showEarly.getAttribute("data-show") + "/show", "POST").then(function (ok) {
+        if (ok) toast("提前到今天了。");
+      });
+      return;
+    }
+    var step = event.target.closest("[data-step]");
+    if (step) {
+      var before = (state.todos || []).filter(function (todo) { return String(todo.id) === step.getAttribute("data-todo"); })[0];
+      var openBefore = before ? before.steps.filter(function (item) { return !item.done; }) : [];
+      var finishing = before && before.repeat && openBefore.length === 1 && String(openBefore[0].id) === step.getAttribute("data-step");
+      send("/api/todos/" + step.getAttribute("data-todo") + "/steps/" + step.getAttribute("data-step"), "POST").then(function (ok) {
+        if (ok && finishing) toast("步骤都做完了。下一次已经排上。");
+      });
+      return;
+    }
+    var removeStep = event.target.closest("[data-step-delete]");
+    if (removeStep) {
+      send("/api/todos/" + removeStep.getAttribute("data-todo") + "/steps/" + removeStep.getAttribute("data-step-delete"), "DELETE");
+      return;
+    }
+    var place = event.target.closest("[data-place]");
+    if (place) {
+      var chosen = (state.days || []).filter(function (day) { return day.date === currentDay(); })[0];
+      var todo = (chosen && chosen.unscheduled || []).filter(function (item) {
+        return String(item.id) === place.getAttribute("data-place");
+      })[0];
+      var slot = chosen && nextHour(chosen.blocks);
+      if (!todo || !slot) {
+        toast(todo ? "这一天 21 点以后就不再自动排了。" : "这条待办已经排过了。");
+        return;
+      }
+      send("/api/blocks", "POST", {
+        day: chosen.date,
+        start: slot.start,
+        end: slot.end,
+        title: todo.title,
+        todo_id: todo.id,
+        repeat: false,
+      }).then(function (ok) {
+        if (ok) toast("已排进 " + slot.start + "–" + slot.end + "。");
       });
       return;
     }
@@ -779,7 +925,7 @@
     }
     var drop = event.target.closest("[data-drop]");
     if (drop) {
-      if (!window.confirm("删掉这条？它不会再算进周复盘。")) return;
+      if (!window.confirm("删掉这条？它不会再算进周复盘。重复的也不会再出现。")) return;
       send("/api/todos/" + drop.getAttribute("data-drop") + "/drop", "POST").then(function (ok) {
         if (ok) toast("已删掉。");
       });
@@ -917,6 +1063,8 @@
       goal_id: data.get("goal") ? Number(data.get("goal")) : null,
       priority: data.get("priority") || "normal",
       waiting: data.get("waiting") === "on",
+      start_date: data.get("start") || null,
+      repeat: data.get("repeat") || "",
     }).then(function (ok) {
       if (!ok) {
         todoFormOpen = previous;
@@ -927,6 +1075,34 @@
       delete document.getElementById("todo-goal").dataset.touched;
       toast("已加进待办清单。");
     });
+  });
+
+  document.body.addEventListener("submit", function (event) {
+    var form = event.target.closest("[data-step-add]");
+    if (!form) return;
+    event.preventDefault();
+    var input = form.querySelector("input");
+    var title = input.value.trim();
+    if (!title) return;
+    send("/api/todos/" + form.getAttribute("data-step-add") + "/steps", "POST", { title: title }).then(function (ok) {
+      if (ok) toast("加上一步。做完所有步骤，这条待办就完成。");
+    });
+  });
+
+  document.getElementById("copy-daily").addEventListener("click", function () {
+    var text = state && state.daily && state.daily.report;
+    if (!text) return;
+    var box = document.getElementById("daily-report-box");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        box.hidden = true;
+        toast("今日完成已复制。");
+      }, function () {
+        showReport(box, text);
+      });
+    } else {
+      showReport(box, text);
+    }
   });
 
   document.getElementById("todo-goal").addEventListener("change", function (event) {
@@ -1055,6 +1231,66 @@
     box.select();
     toast("剪贴板没打开。文字在下面，可以手动复制。");
   }
+
+  function inviteWhen(iso) {
+    return (iso || "").slice(0, 16).replace("T", " ");
+  }
+
+  function inviteLabel(item) {
+    if (item.status === "used") return item.used_by ? "已使用 · " + item.used_by : "已使用";
+    if (item.status === "revoked") return "已作废";
+    if (item.status === "expired") return "已过期 · " + inviteWhen(item.expires_at);
+    return "未使用 · " + inviteWhen(item.expires_at) + " 前有效";
+  }
+
+  function renderInviteList(items) {
+    var list = document.getElementById("invite-list");
+    if (!list) return;
+    clear(list);
+    (items || []).forEach(function (item) {
+      var card = el("article", "card");
+      card.appendChild(el("p", "hint", inviteLabel(item)));
+      if (item.status === "open") {
+        var btn = el("button", "btn btn-quiet", "作废");
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          api("/api/invites/" + item.id + "/revoke", { method: "POST" }).then(renderInviteList).catch(function (err) {
+            if (err.message !== "请先登录") toast(err.message || "没能作废");
+          });
+        });
+        card.appendChild(btn);
+      }
+      list.appendChild(card);
+    });
+  }
+
+  function loadInvites() {
+    var panel = document.getElementById("invites");
+    if (!panel) return;
+    if (!state || !state.account || !state.account.admin) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    api("/api/invites").then(renderInviteList).catch(function (err) {
+      if (err.message !== "请先登录") toast(err.message || "邀请码没有载入");
+    });
+  }
+
+  document.getElementById("invite-create").addEventListener("click", function () {
+    api("/api/invites", { method: "POST" }).then(function (created) {
+      var box = document.getElementById("invite-fresh");
+      var input = document.getElementById("invite-fresh-code");
+      input.value = created.code;
+      box.hidden = false;
+      input.focus();
+      input.select();
+      toast("邀请码已生成。它只显示这一次。");
+      loadInvites();
+    }).catch(function (err) {
+      if (err.message !== "请先登录") toast(err.message || "没能生成");
+    });
+  });
 
   document.getElementById("logout").addEventListener("click", function () {
     fetch("/api/logout", { method: "POST" }).then(function () {

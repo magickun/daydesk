@@ -13,7 +13,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 uvicorn app.main:app --port 8000
 ```
 
-浏览器打开 http://127.0.0.1:8000/ ，先注册一个用户名和密码。每个人注册出来的是一个空白的个人工作台。
+浏览器打开 http://127.0.0.1:8000/ 。先在环境变量里写上 `DAYDESK_ADMIN_USER` 和 `DAYDESK_ADMIN_TOKEN`，用这个用户名加上管理员口令注册。这个账号是管理员。其他人要等管理员在设置里生成邀请码，注册时填上，用过即失效。每个人的工作台是空的，数据互不可见。
 
 抓取框可用**输入法语音**（文字进框后点「收下」），无需服务端语音识别。
 
@@ -42,7 +42,7 @@ pytest
 
 ```bash
 git clone <仓库> ~/daydesk && cd ~/daydesk
-cp .env.example .env          # DOMAIN（要 HTTPS 时）。DAYDESK_TOKEN 只在领取旧数据时用，见下面「已有数据」
+cp .env.example .env          # DAYDESK_ADMIN_USER / DAYDESK_ADMIN_TOKEN 必填。DOMAIN 在要 HTTPS 时填。DAYDESK_TOKEN 只在领取旧数据时用
 docker compose up -d --build
 docker compose --profile https up -d   # 可选
 ```
@@ -90,15 +90,15 @@ docker compose -f compose.prod.yml --profile https up -d
 
 ### 已有数据怎么接上
 
-以前整站一把口令、一个 `data/daydesk.db`。升级时这份库会变成第一个注册账号的个人工作台，不会拆进别人的库。
+以前整站一把口令、一个 `data/daydesk.db`。升级时这份库会变成管理员的个人工作台，不会拆进别人的库。
 
-1. 确认 `.env` 里的 `DAYDESK_TOKEN` 还是原来那把口令，并且已经传进容器（compose 里原来就有这项）。
+1. 在 `.env` 写上 `DAYDESK_ADMIN_USER`（你的用户名）和 `DAYDESK_ADMIN_TOKEN`（一把新口令，只放在服务器上）。如果还要领旧库，`DAYDESK_TOKEN` 保持原来那把口令。
 2. 照旧更新：`git pull && docker compose up -d --build`，或方案 B 的 `./scripts/ecs-update.sh`。旧进程会先停掉，库文件保持完整。
-3. 打开网站，点「注册一个」。用户名和密码是以后登录用的。页面会多要一次原来的口令。
+3. 还没有这个用户名时：打开网站，点「注册一个」，用户名必须是 `DAYDESK_ADMIN_USER`，并填写管理员口令。要领旧库时再填原来的口令。已经注册过、用户名对得上的话，重启后这个账号直接就是管理员，不用重新注册。
 4. 进去后确认待办还在。`data/daydesk.db` 已经挪到 `data/desks/1.db`。
-5. 其他人在同一页注册，不需要口令，得到自己的空白个人工作台。设置里可以退出。
+5. 设置里生成邀请码，发给别人。对方注册时填这个码，成功后码就失效。没有码的人注册不了。
 
-口令不对时注册会被拒绝，原来的文件还在原处。领完之后 `DAYDESK_TOKEN` 可以留着，也可以从 `.env` 删掉，都不再当作登录密码。新装一台、目录里没有 `daydesk.db` 时，直接注册即可。
+管理员口令或原来的口令不对时，注册会被拒绝，原来的文件还在原处。领完之后 `DAYDESK_TOKEN` 可以留着，也可以从 `.env` 删掉，都不再当作登录密码。`DAYDESK_ADMIN_USER` 留着：以后重启时，还是这个用户名做管理员。新装一台、目录里没有 `daydesk.db` 时，用管理员用户名和口令注册即可。
 
 配色、左上角的标题和备注在设置里改，会记在数据库里。天数和名额要改的话，编辑 `profile/default.json` 后重启。
 

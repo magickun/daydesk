@@ -36,6 +36,7 @@ _desk_locks: dict[int, threading.Lock] = {}
 
 PBKDF2_ROUNDS = 210_000
 SESSION_DAYS = 30
+INVITE_DAYS = 7
 _DUMMY_HASH = "pbkdf2_sha256$210000$" + ("ab" * 16) + "$" + ("cd" * 32)
 
 
@@ -44,6 +45,10 @@ class DeskError(Exception):
 
 
 class AuthError(DeskError):
+    pass
+
+
+class Forbidden(DeskError):
     pass
 
 
@@ -156,6 +161,7 @@ def configure(db_path: str) -> None:
         _checkpoint_legacy()
         conn = _connect(_data_dir / "accounts.db")
         _migrate_accounts(conn)
+        _sync_admin(conn)
         conn.commit()
         _accounts = conn
 
@@ -347,49 +353,99 @@ def _session_expiry() -> str:
     return stamp(now() + timedelta(days=SESSION_DAYS))
 
 
+def _admin_username() -> str:
+    try:
+        return _clean_username(os.environ.get("DAYDESK_ADMIN_USER", ""))
+    except DeskError:
+        return ""
+
+
+def _matches_secret(given: str, expected: str) -> bool:
+    given = given or ""
+    if not expected or len(given) != len(expected):
+        return False
+    return secrets.compare_digest(given, expected)
+
+
+def _is_admin_name(username: str) -> bool:
+    admin = _admin_username()
+    return bool(admin) and username.casefold() == admin.casefold()
+
+
 def auth_status() -> dict:
     with _guard:
         if _accounts is None:
             raise RuntimeError("database is not ready")
         count = int(_accounts.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"])
+        admins = int(_accounts.execute("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1").fetchone()["n"])
         legacy = _legacy_file() is not None
     token = os.environ.get("DAYDESK_TOKEN", "")
     return {
         "claim_legacy": count == 0 and legacy,
         "claim_token": count == 0 and legacy and bool(token),
+        "needs_admin": admins == 0,
     }
 
 
-def register(username: str, password: str, token: str = "") -> str:
+def register(username: str, password: str, token: str = "", invite: str = "", admin_token: str = "") -> str:
     username = _clean_username(username)
     password = _clean_password(password)
+    admin_signup = _is_admin_name(username)
+    if admin_signup:
+        if not _matches_secret(admin_token, os.environ.get("DAYDESK_ADMIN_TOKEN", "")):
+            raise AuthError("管理员口令不对")
+    elif not _admin_username():
+        raise DeskError("服务器还没有指定管理员")
     password_hash = _hash_password(password)
     session = secrets.token_urlsafe(32)
     session_hash = hashlib.sha256(session.encode()).hexdigest()
+    invite_code = str(invite or "").strip()
+    invite_hash = hashlib.sha256(invite_code.encode()).hexdigest() if invite_code else ""
     with _guard:
         if _accounts is None:
             raise RuntimeError("database is not ready")
         count = int(_accounts.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"])
         legacy = _legacy_file()
-        if count == 0 and legacy is not None:
-            expected = os.environ.get("DAYDESK_TOKEN", "")
-            given = token or ""
-            if expected and (len(given) != len(expected) or not secrets.compare_digest(given, expected)):
-                raise AuthError("原口令不对，原来的个人工作台还不能领")
+        invite_id = None
+        if admin_signup:
+            if count == 0 and legacy is not None:
+                expected = os.environ.get("DAYDESK_TOKEN", "")
+                if expected and not _matches_secret(token, expected):
+                    raise AuthError("原口令不对，原来的个人工作台还不能领")
+        else:
+            admins = int(_accounts.execute("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1").fetchone()["n"])
+            if admins == 0:
+                raise DeskError("还没有管理员。请用服务器上指定的管理员用户名注册")
+            if not invite_hash:
+                raise DeskError("需要一个还没用过的邀请码")
+            row = _accounts.execute(
+                "SELECT id, expires_at, used_at, revoked_at FROM invites WHERE code_hash = ?",
+                (invite_hash,),
+            ).fetchone()
+            if row is None or row["used_at"] or row["revoked_at"] or row["expires_at"] <= stamp():
+                raise DeskError("这个邀请码不能用")
+            invite_id = int(row["id"])
         moved = False
         opened = False
         user_id = 0
         try:
             _accounts.execute(
-                "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-                (username, password_hash, stamp()),
+                "INSERT INTO users (username, password_hash, created_at, is_admin) VALUES (?, ?, ?, ?)",
+                (username, password_hash, stamp(), 1 if admin_signup else 0),
             )
             user_id = int(_accounts.execute("SELECT last_insert_rowid()").fetchone()[0])
-            if count == 0 and legacy is not None:
+            if admin_signup and count == 0 and legacy is not None:
                 _move_legacy(legacy, user_id)
                 moved = True
             _open_desk(user_id)
             opened = True
+            if invite_id is not None:
+                updated = _accounts.execute(
+                    "UPDATE invites SET used_at = ?, used_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL",
+                    (stamp(), user_id, invite_id),
+                )
+                if updated.rowcount != 1:
+                    raise DeskError("这个邀请码不能用")
             _accounts.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
                 (session_hash, user_id, _session_expiry()),
@@ -471,15 +527,105 @@ def user_for_session(token: str) -> int | None:
         return int(row["user_id"])
 
 
-def account_name() -> str:
+def account() -> dict:
     user_id = current_user()
     with _guard:
         if _accounts is None:
             raise RuntimeError("database is not ready")
-        row = _accounts.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = _accounts.execute(
+            "SELECT username, is_admin FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
     if row is None:
         raise RuntimeError("database is not ready")
-    return row["username"]
+    return {"username": row["username"], "admin": bool(row["is_admin"])}
+
+
+def _require_admin() -> int:
+    user_id = current_user()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not row["is_admin"]:
+        raise Forbidden("只有管理员可以管理邀请码")
+    return user_id
+
+
+def create_invite() -> dict:
+    _require_admin()
+    code = secrets.token_urlsafe(9)
+    created = stamp()
+    expires = stamp(now() + timedelta(days=INVITE_DAYS))
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        _accounts.execute(
+            "INSERT INTO invites (code_hash, created_at, expires_at) VALUES (?, ?, ?)",
+            (hashlib.sha256(code.encode()).hexdigest(), created, expires),
+        )
+        invite_id = int(_accounts.execute("SELECT last_insert_rowid()").fetchone()[0])
+        _accounts.commit()
+    return {"id": invite_id, "code": code, "expires_at": expires}
+
+
+def list_invites() -> list[dict]:
+    _require_admin()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        rows = _accounts.execute(
+            """
+            SELECT invites.id, invites.created_at, invites.expires_at, invites.used_at, invites.revoked_at,
+                   users.username AS used_by
+            FROM invites
+            LEFT JOIN users ON users.id = invites.used_by
+            ORDER BY invites.id DESC
+            """
+        ).fetchall()
+    moment = stamp()
+    items = []
+    for row in rows:
+        if row["used_at"]:
+            status = "used"
+        elif row["revoked_at"]:
+            status = "revoked"
+        elif row["expires_at"] <= moment:
+            status = "expired"
+        else:
+            status = "open"
+        items.append(
+            {
+                "id": int(row["id"]),
+                "status": status,
+                "created_at": row["created_at"],
+                "expires_at": row["expires_at"],
+                "used_by": row["used_by"] or "",
+            }
+        )
+    return items
+
+
+def revoke_invite(invite_id: int) -> list[dict]:
+    _require_admin()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute(
+            "SELECT used_at, revoked_at FROM invites WHERE id = ?",
+            (invite_id,),
+        ).fetchone()
+        if row is None:
+            raise DeskError("这个邀请码不在")
+        if row["used_at"]:
+            raise DeskError("这个邀请码已经用过了")
+        if not row["revoked_at"]:
+            _accounts.execute(
+                "UPDATE invites SET revoked_at = ? WHERE id = ?",
+                (stamp(), invite_id),
+            )
+            _accounts.commit()
+    return list_invites()
 
 
 def _migrate_accounts(conn: sqlite3.Connection) -> None:
@@ -496,7 +642,29 @@ def _migrate_accounts(conn: sqlite3.Connection) -> None:
           user_id INTEGER NOT NULL REFERENCES users(id),
           expires_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS invites (
+          id INTEGER PRIMARY KEY,
+          code_hash TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          used_by INTEGER REFERENCES users(id),
+          revoked_at TEXT
+        );
         """
+    )
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "is_admin" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+
+
+def _sync_admin(conn: sqlite3.Connection) -> None:
+    name = _admin_username()
+    if not name:
+        return
+    conn.execute(
+        "UPDATE users SET is_admin = CASE WHEN username = ? COLLATE NOCASE THEN 1 ELSE 0 END",
+        (name,),
     )
 
 
@@ -586,14 +754,27 @@ def _migrate(conn: sqlite3.Connection) -> None:
           week_start TEXT NOT NULL UNIQUE,
           created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS steps (
+          id INTEGER PRIMARY KEY,
+          todo_id INTEGER NOT NULL REFERENCES todos(id),
+          title TEXT NOT NULL,
+          done INTEGER NOT NULL DEFAULT 0,
+          position INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
         """
     )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    if "start_date" not in columns:
+        conn.execute("ALTER TABLE todos ADD COLUMN start_date TEXT")
+    if "repeat" not in columns:
+        conn.execute("ALTER TABLE todos ADD COLUMN repeat TEXT NOT NULL DEFAULT ''")
     conn.execute(
         "INSERT OR IGNORE INTO profile (id, title, note, theme) VALUES (1, 'Daydesk', '', 'paper')"
     )
 
 
-def _insert_todo(conn, title, due, goal_id, priority, waiting, source) -> int:
+def _insert_todo(conn, title, due, goal_id, priority, waiting, source, start_date=None, repeat="") -> int:
     moment = stamp()
     if goal_id is not None:
         goal = conn.execute("SELECT week_start FROM goals WHERE id = ?", (goal_id,)).fetchone()
@@ -603,8 +784,8 @@ def _insert_todo(conn, title, due, goal_id, priority, waiting, source) -> int:
         """
         INSERT INTO todos (
           title, due_date, priority, status, goal_id, postpone_count,
-          waiting_since, source, created_at
-        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+          waiting_since, source, created_at, start_date, repeat
+        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
         """,
         (
             title,
@@ -615,9 +796,98 @@ def _insert_todo(conn, title, due, goal_id, priority, waiting, source) -> int:
             moment if waiting else None,
             source,
             moment,
+            start_date,
+            repeat or "",
         ),
     )
     return int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+
+
+def _add_month(day: date) -> date:
+    month = day.month + 1
+    year = day.year
+    if month == 13:
+        month = 1
+        year += 1
+    last = 28
+    for dom in (31, 30, 29, 28):
+        try:
+            date(year, month, dom)
+        except ValueError:
+            continue
+        last = dom
+        break
+    return date(year, month, min(day.day, last))
+
+
+def _next_occurrence(day: date, repeat: str) -> date:
+    if repeat == "daily":
+        return day + timedelta(days=1)
+    if repeat == "weekly":
+        return day + timedelta(days=7)
+    if repeat == "monthly":
+        return _add_month(day)
+    raise DeskError("重复只能是每天、每周或每月")
+
+
+def _goal_still_fits(conn, goal_id: int | None, day: date) -> int | None:
+    if goal_id is None:
+        return None
+    goal = conn.execute("SELECT week_start FROM goals WHERE id = ?", (goal_id,)).fetchone()
+    if goal is None:
+        return None
+    start = date.fromisoformat(goal["week_start"])
+    if start <= day <= start + timedelta(days=6):
+        return goal_id
+    return None
+
+
+def _copy_steps(conn, source_id: int, dest_id: int) -> None:
+    rows = conn.execute(
+        "SELECT title, position FROM steps WHERE todo_id = ? ORDER BY position, id",
+        (source_id,),
+    ).fetchall()
+    for row in rows:
+        conn.execute(
+            "INSERT INTO steps (todo_id, title, done, position, created_at) VALUES (?, ?, 0, ?, ?)",
+            (dest_id, row["title"], row["position"], stamp()),
+        )
+
+
+def _spawn_next(conn, todo) -> None:
+    repeat = todo["repeat"] or ""
+    if not repeat:
+        return
+    base = date.fromisoformat(todo["due_date"]) if todo["due_date"] else today()
+    nxt = _next_occurrence(base, repeat)
+    while nxt <= today():
+        nxt = _next_occurrence(nxt, repeat)
+    day = nxt.isoformat()
+    new_id = _insert_todo(
+        conn,
+        todo["title"],
+        day,
+        _goal_still_fits(conn, todo["goal_id"], nxt),
+        todo["priority"],
+        False,
+        "repeat",
+        day,
+        repeat,
+    )
+    _copy_steps(conn, todo["id"], new_id)
+
+
+def _finish_todo(conn, todo) -> None:
+    if todo["status"] == "dropped":
+        raise DeskError("这条已经删掉了")
+    if todo["status"] == "done":
+        return
+    conn.execute(
+        "UPDATE todos SET status = 'done', done_at = ? WHERE id = ?",
+        (stamp(), todo["id"]),
+    )
+    conn.execute("UPDATE steps SET done = 1 WHERE todo_id = ?", (todo["id"],))
+    _spawn_next(conn, todo)
 
 
 def _todo_or_raise(conn, todo_id: int):
@@ -634,14 +904,28 @@ def _ensure_postpone(todo, rule: dict) -> None:
         )
 
 
-def create_todo(title: str, due_date: str | None, goal_id: int | None, priority: str, waiting: bool) -> dict:
+def create_todo(
+    title: str,
+    due_date: str | None,
+    goal_id: int | None,
+    priority: str,
+    waiting: bool,
+    start_date: str | None = None,
+    repeat: str = "",
+) -> dict:
     title = clean_text(title, 120, "待办")
     if priority not in ("normal", "high"):
         raise DeskError("优先级不对")
+    repeat = repeat or ""
+    if repeat not in ("", "daily", "weekly", "monthly"):
+        raise DeskError("重复只能是每天、每周或每月")
     due = parse_date(due_date, "截止日期").isoformat() if due_date else None
+    start = parse_date(start_date, "开始日期").isoformat() if start_date else None
+    if start and due and start > due:
+        raise DeskError("开始出现的日子不能晚于截止日期")
 
     def op(conn):
-        _insert_todo(conn, title, due, goal_id, priority, waiting, "manual")
+        _insert_todo(conn, title, due, goal_id, priority, waiting, "manual", start, repeat)
 
     write(op)
     return board()
@@ -649,14 +933,97 @@ def create_todo(title: str, due_date: str | None, goal_id: int | None, priority:
 
 def finish_todo(todo_id: int) -> dict:
     def op(conn):
+        _finish_todo(conn, _todo_or_raise(conn, todo_id))
+
+    write(op)
+    return board()
+
+
+def defer_todo(todo_id: int, start_date: str) -> dict:
+    day = parse_date(start_date, "出现日期")
+    if day <= today():
+        raise DeskError("以后要选今天之后的日期")
+
+    def op(conn):
         todo = _todo_or_raise(conn, todo_id)
-        if todo["status"] == "dropped":
-            raise DeskError("这条已经删掉了")
-        if todo["status"] != "done":
-            conn.execute(
-                "UPDATE todos SET status = 'done', done_at = ? WHERE id = ?",
-                (stamp(), todo_id),
-            )
+        if todo["status"] != "open":
+            raise DeskError("这条不用再改到以后")
+        if todo["due_date"] and day > date.fromisoformat(todo["due_date"]):
+            raise DeskError("出现的日子不能晚于截止日期")
+        conn.execute("UPDATE todos SET start_date = ? WHERE id = ?", (day.isoformat(), todo_id))
+
+    write(op)
+    return board()
+
+
+def show_todo(todo_id: int) -> dict:
+    def op(conn):
+        todo = _todo_or_raise(conn, todo_id)
+        if todo["status"] not in ("open", "waiting"):
+            raise DeskError("这条不用提前")
+        conn.execute("UPDATE todos SET start_date = NULL WHERE id = ?", (todo_id,))
+
+    write(op)
+    return board()
+
+
+def add_step(todo_id: int, title: str) -> dict:
+    title = clean_text(title, 80, "步骤")
+
+    def op(conn):
+        todo = _todo_or_raise(conn, todo_id)
+        if todo["status"] not in ("open", "waiting"):
+            raise DeskError("这条待办已经结束了")
+        position = conn.execute(
+            "SELECT COALESCE(MAX(position), 0) AS n FROM steps WHERE todo_id = ?",
+            (todo_id,),
+        ).fetchone()["n"]
+        conn.execute(
+            "INSERT INTO steps (todo_id, title, done, position, created_at) VALUES (?, ?, 0, ?, ?)",
+            (todo_id, title, int(position) + 1, stamp()),
+        )
+
+    write(op)
+    return board()
+
+
+def toggle_step(todo_id: int, step_id: int) -> dict:
+    def op(conn):
+        todo = _todo_or_raise(conn, todo_id)
+        if todo["status"] not in ("open", "waiting"):
+            raise DeskError("这条待办已经结束了")
+        step = conn.execute(
+            "SELECT * FROM steps WHERE id = ? AND todo_id = ?",
+            (step_id, todo_id),
+        ).fetchone()
+        if step is None:
+            raise DeskError("这一步不在")
+        done = 0 if step["done"] else 1
+        conn.execute("UPDATE steps SET done = ? WHERE id = ?", (done, step_id))
+        if not done:
+            return
+        left = conn.execute(
+            "SELECT COUNT(*) AS n FROM steps WHERE todo_id = ? AND done = 0",
+            (todo_id,),
+        ).fetchone()["n"]
+        if left == 0:
+            _finish_todo(conn, _todo_or_raise(conn, todo_id))
+
+    write(op)
+    return board()
+
+
+def delete_step(todo_id: int, step_id: int) -> dict:
+    def op(conn):
+        todo = _todo_or_raise(conn, todo_id)
+        if todo["status"] not in ("open", "waiting"):
+            raise DeskError("这条待办已经结束了")
+        deleted = conn.execute(
+            "DELETE FROM steps WHERE id = ? AND todo_id = ?",
+            (step_id, todo_id),
+        )
+        if deleted.rowcount != 1:
+            raise DeskError("这一步不在")
 
     write(op)
     return board()
@@ -887,13 +1254,9 @@ def update_spark(spark_id: int, fields: dict) -> dict:
                 ),
             )
             if settle and row["todo_id"]:
-                conn.execute(
-                    """
-                    UPDATE todos SET status = 'done', done_at = ?
-                    WHERE id = ? AND status IN ('open', 'waiting')
-                    """,
-                    (moment, row["todo_id"]),
-                )
+                linked = conn.execute("SELECT * FROM todos WHERE id = ?", (row["todo_id"],)).fetchone()
+                if linked is not None and linked["status"] in ("open", "waiting"):
+                    _finish_todo(conn, linked)
             return
         raise DeskError("这条现在不能改")
 
@@ -1051,12 +1414,23 @@ def save_profile(title: str, note: str, theme: str) -> dict:
     return board()
 
 
+def _is_later(todo, anchor: date) -> bool:
+    if todo["status"] not in ("open", "waiting"):
+        return False
+    if not todo["start_date"]:
+        return False
+    return date.fromisoformat(todo["start_date"]) > anchor
+
+
 def _flags(todo, anchor: date, rule: dict) -> list[dict]:
     flags = []
     due = date.fromisoformat(todo["due_date"]) if todo["due_date"] else None
+    later = _is_later(todo, anchor)
     if todo["status"] == "done":
         flags.append({"tone": "ok", "text": "已完成"})
-    if todo["status"] == "open" and due and due < anchor:
+    if later:
+        flags.append({"tone": "", "text": "以后"})
+    if todo["status"] == "open" and due and due < anchor and not later:
         flags.append({"tone": "danger", "text": f"逾期 {(anchor - due).days} 天"})
     if todo["postpone_count"]:
         tone = "danger" if todo["postpone_count"] >= rule["postpone_limit"] else "warn"
@@ -1070,6 +1444,11 @@ def _flags(todo, anchor: date, rule: dict) -> list[dict]:
 
 
 def _actions(todo, anchor: date, rule: dict) -> list[str]:
+    if _is_later(todo, anchor):
+        actions = ["show", "done"]
+        if todo["status"] == "open":
+            actions.append("drop")
+        return actions
     if todo["status"] == "waiting":
         return ["wait", "done"]
     if todo["status"] != "open":
@@ -1078,12 +1457,15 @@ def _actions(todo, anchor: date, rule: dict) -> list[str]:
     overdue = bool(due and due < anchor)
     if todo["postpone_count"] >= rule["postpone_limit"]:
         return ["done", "drop"]
-    if overdue or todo["postpone_count"]:
-        return ["postpone", "done"]
-    return ["done"]
+    actions = ["postpone", "done"] if overdue or todo["postpone_count"] else ["done"]
+    if not due or due > anchor:
+        actions.append("later")
+    return actions
 
 
 def _kind(todo, anchor: date) -> str:
+    if _is_later(todo, anchor):
+        return "later"
     if todo["status"] == "done":
         return "done"
     if todo["status"] == "waiting":
@@ -1104,6 +1486,11 @@ def _meta(todo, goal_title: str, anchor: date) -> list[str]:
             parts.append(goal_title)
         return parts
     parts = [zh_date(date.fromisoformat(todo["due_date"]), anchor) if todo["due_date"] else "未定日期"]
+    if _is_later(todo, anchor) and todo["start_date"]:
+        parts.insert(0, zh_date(date.fromisoformat(todo["start_date"]), anchor) + "再出现")
+    repeat = {"daily": "每天", "weekly": "每周", "monthly": "每月"}.get(todo["repeat"] or "")
+    if repeat:
+        parts.append(repeat)
     if goal_title:
         parts.append(goal_title)
     if todo["source"] == "spark":
@@ -1111,19 +1498,31 @@ def _meta(todo, goal_title: str, anchor: date) -> list[str]:
     return parts
 
 
-def _public_todo(todo, goal_title: str, anchor: date, rule: dict) -> dict:
+def _public_todo(todo, goal_title: str, anchor: date, rule: dict, steps: list) -> dict:
+    public_steps = [
+        {"id": step["id"], "title": step["title"], "done": bool(step["done"])}
+        for step in steps
+    ]
+    meta = _meta(todo, goal_title, anchor)
+    if public_steps:
+        done_count = len([step for step in public_steps if step["done"]])
+        meta.append(f"步骤 {done_count}/{len(public_steps)}")
     return {
         "id": todo["id"],
         "title": todo["title"],
         "due_date": todo["due_date"],
+        "start_date": todo["start_date"],
+        "repeat": todo["repeat"] or "",
+        "later": _is_later(todo, anchor),
         "priority": todo["priority"],
         "status": todo["status"],
         "goal_id": todo["goal_id"],
         "goal_title": goal_title,
         "postpone_count": todo["postpone_count"],
         "source": todo["source"],
+        "steps": public_steps,
         "kind": _kind(todo, anchor),
-        "meta": _meta(todo, goal_title, anchor),
+        "meta": meta,
         "flags": _flags(todo, anchor, rule),
         "actions": _actions(todo, anchor, rule),
     }
@@ -1234,19 +1633,23 @@ def board() -> dict:
             ((anchor - timedelta(days=1)).isoformat(),),
         ).fetchone()
         saved = conn.execute("SELECT * FROM daily_reviews WHERE day = ?", (anchor.isoformat(),)).fetchone()
-        return profile, all_goals, goals, next_goals, todos, sparks, blocks, routines, reviews, yesterday, saved
+        steps = conn.execute("SELECT * FROM steps ORDER BY position, id").fetchall()
+        return profile, all_goals, goals, next_goals, todos, sparks, blocks, routines, reviews, yesterday, saved, steps
 
-    profile, all_goals, goals, next_goals, todos, sparks, blocks, routines, reviews, yesterday, saved = read(op)
+    profile, all_goals, goals, next_goals, todos, sparks, blocks, routines, reviews, yesterday, saved, steps = read(op)
     goal_titles = {row["id"]: row["title"] for row in all_goals}
+    steps_by: dict[int, list] = {}
+    for step in steps:
+        steps_by.setdefault(step["todo_id"], []).append(step)
     visible = []
     for todo in todos:
         if todo["status"] == "dropped":
             continue
         if todo["status"] == "done" and not _in_span(todo["done_at"], start, end):
             continue
-        visible.append(_public_todo(todo, goal_titles.get(todo["goal_id"], ""), anchor, rule))
+        visible.append(_public_todo(todo, goal_titles.get(todo["goal_id"], ""), anchor, rule, steps_by.get(todo["id"], [])))
 
-    open_todos = [todo for todo in visible if todo["status"] == "open"]
+    open_todos = [todo for todo in visible if todo["status"] == "open" and not todo["later"]]
     pinned = []
     if yesterday:
         used = set()
@@ -1263,7 +1666,7 @@ def board() -> dict:
     rest = [todo for todo in open_todos if todo not in pinned]
     rest.sort(key=lambda todo: _rank(todo, anchor))
     top = (pinned + rest)[:3]
-    risks = [todo for todo in visible if _is_risk(todo, anchor, rule)]
+    risks = [todo for todo in visible if not todo["later"] and _is_risk(todo, anchor, rule)]
     risks.sort(key=lambda todo: _risk_rank(todo))
 
     public_sparks = [_public_spark(row, anchor, rule) for row in sparks]
@@ -1331,6 +1734,10 @@ def board() -> dict:
                     "goal_title": goal_name,
                 }
             )
+    daily_lines = [
+        item["title"] + (f"，推进了「{item['goal_title']}」" if item["goal_title"] else "")
+        for item in today_done
+    ]
     unfinished = [todo for todo in open_todos if _due_or_undated(todo, anchor)]
     aged_inbox = [item for item in by_status["inbox"] if item["aged"]]
     aged_hold = [item for item in by_status["hold"] if item["aged"]]
@@ -1346,6 +1753,7 @@ def board() -> dict:
                 "start": row["start_time"],
                 "end": row["end_time"],
                 "title": row["title"],
+                "todo_id": row["todo_id"],
                 "todo_title": block_titles.get(row["todo_id"], ""),
                 "weekly": False,
             }
@@ -1361,6 +1769,7 @@ def board() -> dict:
                     "start": row["start_time"],
                     "end": row["end_time"],
                     "title": row["title"],
+                    "todo_id": None,
                     "todo_title": "",
                     "weekly": True,
                 }
@@ -1379,6 +1788,7 @@ def board() -> dict:
                 "is_today": day == anchor,
                 "summary": " · ".join(item["title"] for item in items) if items else "没有安排",
                 "blocks": items,
+                "unscheduled": _unscheduled(todos, items, day, anchor),
             }
         )
 
@@ -1397,7 +1807,7 @@ def board() -> dict:
             "schedule_kicker": f"第 {week_no} 周 · {start.month}月{start.day}日到{end.month}月{end.day}日",
         },
         "rules": rule,
-        "account": {"username": account_name()},
+        "account": account(),
         "profile": {"title": profile["title"], "note": profile["note"], "theme": profile["theme"]},
         "top3": top,
         "risks": risks,
@@ -1419,6 +1829,7 @@ def board() -> dict:
                 "blocker": saved["blocker"],
                 "next": [saved["next1"], saved["next2"], saved["next3"]],
             },
+            "report": "今日完成\n" + _lines(daily_lines),
         },
         "weekly": {
             "done": done_titles,
@@ -1440,6 +1851,24 @@ def _rank(todo: dict, anchor: date):
         due.toordinal() if due else 999999,
         todo["id"],
     )
+
+
+def _unscheduled(todos, blocks, day: date, anchor: date) -> list[dict]:
+    taken = {block["todo_id"] for block in blocks if block.get("todo_id")}
+    found = []
+    for todo in todos:
+        if todo["id"] in taken or todo["status"] not in ("open", "waiting"):
+            continue
+        if todo["start_date"] and date.fromisoformat(todo["start_date"]) > day:
+            continue
+        due = date.fromisoformat(todo["due_date"]) if todo["due_date"] else None
+        if day == anchor:
+            show = due is None or due <= day
+        else:
+            show = due == day or bool(todo["start_date"] and date.fromisoformat(todo["start_date"]) == day)
+        if show:
+            found.append({"id": todo["id"], "title": todo["title"]})
+    return found
 
 
 def _due_or_undated(todo: dict, anchor: date) -> bool:
