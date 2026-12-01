@@ -389,11 +389,35 @@
           </label>
           <div class="stack" id="invite-list"></div>
         </section>
+        <section class="section zone zone--settings" id="members" hidden aria-labelledby="members-title">
+          <div class="section-head">
+            <h2 id="members-title">重置密码</h2>
+            <p>生成一把临时密码发给对方。对方用它登录后，必须先换成自己的密码。</p>
+          </div>
+          <label class="field" id="reset-fresh" hidden>
+            <span id="reset-fresh-label">刚生成的临时密码。离开这个页面后就不再显示。</span>
+            <input id="reset-fresh-code" readonly>
+          </label>
+          <div class="stack" id="member-list"></div>
+        </section>
         <section class="section zone zone--settings" aria-labelledby="account-title">
           <div class="section-head">
             <h2 id="account-title">账号</h2>
             <p id="account-name">当前账号</p>
           </div>
+          <form class="card form-grid" id="password-form">
+            <label class="field">现在的密码
+              <input name="current" type="password" required minlength="6" autocomplete="current-password">
+            </label>
+            <label class="field">新密码
+              <input name="next" type="password" required minlength="6" autocomplete="new-password">
+            </label>
+            <label class="field">再输入一次新密码
+              <input name="again" type="password" required minlength="6" autocomplete="new-password">
+            </label>
+            <p class="hint">改完之后，其他设备上的登录会退出。</p>
+            <div><button class="btn btn-primary" type="submit">改密码</button></div>
+          </form>
           <button class="btn btn-quiet" type="button" id="logout">退出登录</button>
         </section>
       </section>
@@ -444,6 +468,28 @@
         <button class="btn btn-quiet" type="button" id="piece-close">关闭</button>
       </div>
       <form id="piece-form" class="form-grid"></form>
+    </div>
+  </dialog>
+  <dialog id="password-gate">
+    <div class="sheet zone zone--settings">
+      <p class="kicker">先换密码</p>
+      <h2 class="piece-title">这把是临时密码</h2>
+      <p class="draft-note">换成自己的密码之后，才能继续使用工作台。</p>
+      <form id="password-gate-form" class="form-grid">
+        <label class="field">现在的密码
+          <input name="current" type="password" required minlength="6" autocomplete="current-password">
+        </label>
+        <label class="field">新密码
+          <input name="next" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <label class="field">再输入一次新密码
+          <input name="again" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <div class="row-actions">
+          <button class="btn btn-primary" type="submit">换成新密码</button>
+          <button class="btn btn-quiet" type="button" id="password-gate-logout">退出登录</button>
+        </div>
+      </form>
     </div>
   </dialog>
   <p class="toast" id="toast" role="status" aria-live="polite"></p>

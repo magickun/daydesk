@@ -190,7 +190,7 @@ def test_login_gates_the_api(tmp_path, monkeypatch):
             json={"username": "kun", "password": "secret-pass", "admin_token": "admin-token"},
         ).status_code == 204
         account = locked.get("/api/board").json()["account"]
-        assert account == {"username": "kun", "admin": True}
+        assert account == {"username": "kun", "admin": True, "must_change_password": False}
         assert locked.post("/api/logout").status_code == 204
         assert locked.get("/api/board").status_code == 401
 
@@ -374,3 +374,48 @@ def test_configured_user_becomes_admin_on_startup(tmp_path, monkeypatch):
     with TestClient(app) as again:
         assert again.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 204
         assert again.get("/api/board").json()["account"]["admin"] is True
+
+
+def test_changing_password_replaces_the_old_one(client):
+    other = store.login("kun", "secret-pass")
+    wrong = client.post("/api/account/password", json={"current": "nope-pass", "new": "fresh-pass"})
+    assert wrong.status_code == 400
+    same = client.post("/api/account/password", json={"current": "secret-pass", "new": "secret-pass"})
+    assert same.status_code == 400
+    changed = client.post("/api/account/password", json={"current": "secret-pass", "new": "fresh-pass"})
+    assert changed.status_code == 200
+    assert changed.json()["account"]["must_change_password"] is False
+    assert store.user_for_session(other) is None
+    assert client.get("/api/board").status_code == 200
+    client.post("/api/logout")
+    assert client.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 401
+    assert client.post("/api/login", json={"username": "kun", "password": "fresh-pass"}).status_code == 204
+
+
+def test_reset_password_must_be_changed_before_the_desk_works(client):
+    invite = client.post("/api/invites").json()["code"]
+    joined = client.post(
+        "/api/register",
+        json={"username": "lin", "password": "another-pass", "invite": invite},
+    )
+    assert joined.status_code == 204
+    assert client.post("/api/login", json={"username": "kun", "password": "secret-pass"}).status_code == 204
+    members = client.get("/api/members").json()
+    me = next(item for item in members if item["self"])
+    lin = next(item for item in members if item["username"] == "lin")
+    assert client.post(f"/api/members/{me['id']}/reset-password").status_code == 400
+    reset = client.post(f"/api/members/{lin['id']}/reset-password")
+    assert reset.status_code == 200
+    temporary = reset.json()["password"]
+    assert reset.json()["username"] == "lin"
+    assert client.post("/api/login", json={"username": "lin", "password": "another-pass"}).status_code == 401
+    assert client.post("/api/login", json={"username": "lin", "password": temporary}).status_code == 204
+    assert client.get("/api/board").json()["account"]["must_change_password"] is True
+    blocked = client.post("/api/todos", json={"title": "还不能写"})
+    assert blocked.status_code == 403
+    assert "新密码" in blocked.json()["detail"]
+    changed = client.post("/api/account/password", json={"current": temporary, "new": "lin-new-pass"})
+    assert changed.status_code == 200
+    assert changed.json()["account"]["must_change_password"] is False
+    assert client.post("/api/todos", json={"title": "现在可以写"}).status_code == 200
+    assert client.get("/api/members").status_code == 403

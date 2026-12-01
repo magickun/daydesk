@@ -68,9 +68,25 @@ class LoginRequired:
             return
         token = store.bind_user(user_id)
         try:
+            if store.password_locked() and not _password_change_allowed(scope):
+                response = JSONResponse({"detail": "请先设置新密码"}, status_code=403)
+                await response(scope, receive, send)
+                return
             await self.app(scope, receive, send)
         finally:
             store.reset_user(token)
+
+
+def _password_change_allowed(scope) -> bool:
+    path = scope.get("path") or ""
+    method = scope.get("method") or "GET"
+    if path == "/" and method == "GET":
+        return True
+    if path == "/api/board" and method == "GET":
+        return True
+    if path == "/api/account/password" and method == "POST":
+        return True
+    return path == "/api/logout" and method == "POST"
 
 
 app = FastAPI(title="Daydesk", lifespan=lifespan)
@@ -160,6 +176,11 @@ class AuthIn(BaseModel):
     token: str = ""
     invite: str = ""
     admin_token: str = ""
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
 
 
 def _call(fn, *args):
@@ -323,6 +344,26 @@ def post_revoke_invite(invite_id: int):
 def login(body: AuthIn, request: Request):
     token = _call(store.login, body.username, body.password)
     return _set_session(Response(status_code=204), request, token)
+
+
+@app.post("/api/account/password")
+def post_password(body: PasswordIn, request: Request):
+    return _call(
+        store.change_password,
+        body.current,
+        body.new,
+        request.cookies.get("daydesk_session", ""),
+    )
+
+
+@app.get("/api/members")
+def get_members():
+    return _call(store.list_members)
+
+
+@app.post("/api/members/{user_id}/reset-password")
+def post_reset_password(user_id: int):
+    return _call(store.reset_password, user_id)
 
 
 @app.post("/api/logout", status_code=204)

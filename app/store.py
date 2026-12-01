@@ -533,12 +533,103 @@ def account() -> dict:
         if _accounts is None:
             raise RuntimeError("database is not ready")
         row = _accounts.execute(
-            "SELECT username, is_admin FROM users WHERE id = ?",
+            "SELECT username, is_admin, must_change_password FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
     if row is None:
         raise RuntimeError("database is not ready")
-    return {"username": row["username"], "admin": bool(row["is_admin"])}
+    return {
+        "username": row["username"],
+        "admin": bool(row["is_admin"]),
+        "must_change_password": bool(row["must_change_password"]),
+    }
+
+
+def password_locked() -> bool:
+    user_id = current_user()
+    with _guard:
+        if _accounts is None:
+            return False
+        row = _accounts.execute(
+            "SELECT must_change_password FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return bool(row and row["must_change_password"])
+
+
+def change_password(current: str, new: str, session_token: str) -> dict:
+    user_id = current_user()
+    current = str(current or "")
+    new = _clean_password(new)
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute(
+            "SELECT password_hash FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None or not _check_password(current, row["password_hash"]):
+        raise DeskError("现在的密码不对")
+    if _check_password(new, row["password_hash"]):
+        raise DeskError("新密码要和现在的不一样")
+    digest = hashlib.sha256(session_token.encode()).hexdigest() if session_token else ""
+    with _guard:
+        _accounts.execute(
+            "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+            (_hash_password(new), user_id),
+        )
+        if digest:
+            _accounts.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                (user_id, digest),
+            )
+        else:
+            _accounts.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        _accounts.commit()
+    return board()
+
+
+def list_members() -> list[dict]:
+    user_id = _require_admin()
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        rows = _accounts.execute(
+            "SELECT id, username, must_change_password FROM users ORDER BY id"
+        ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "username": row["username"],
+            "must_change_password": bool(row["must_change_password"]),
+            "self": int(row["id"]) == user_id,
+        }
+        for row in rows
+    ]
+
+
+def reset_password(target_id: int) -> dict:
+    admin_id = _require_admin()
+    if target_id == admin_id:
+        raise DeskError("自己的密码在账号一栏里改")
+    temporary = secrets.token_urlsafe(9)
+    with _guard:
+        if _accounts is None:
+            raise RuntimeError("database is not ready")
+        row = _accounts.execute(
+            "SELECT username FROM users WHERE id = ?",
+            (target_id,),
+        ).fetchone()
+        if row is None:
+            raise DeskError("没有这个账号")
+        _accounts.execute(
+            "UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?",
+            (_hash_password(temporary), target_id),
+        )
+        _accounts.execute("DELETE FROM sessions WHERE user_id = ?", (target_id,))
+        _accounts.commit()
+        username = row["username"]
+    return {"username": username, "password": temporary}
 
 
 def _require_admin() -> int:
@@ -548,7 +639,7 @@ def _require_admin() -> int:
             raise RuntimeError("database is not ready")
         row = _accounts.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)).fetchone()
     if row is None or not row["is_admin"]:
-        raise Forbidden("只有管理员可以管理邀请码")
+        raise Forbidden("只有管理员可以做这件事")
     return user_id
 
 
@@ -656,6 +747,8 @@ def _migrate_accounts(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
     if "is_admin" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+    if "must_change_password" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
 
 
 def _sync_admin(conn: sqlite3.Connection) -> None:

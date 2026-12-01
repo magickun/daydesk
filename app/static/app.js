@@ -79,7 +79,10 @@
       else btn.removeAttribute("aria-current");
     });
     if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
-    if (view === "settings") loadInvites();
+    if (view === "settings") {
+      loadInvites();
+      loadMembers();
+    }
   }
 
   function kept(id) {
@@ -752,6 +755,33 @@
     renderSchedule();
     renderDaily();
     renderWeekly();
+    renderPasswordGate();
+  }
+
+  function renderPasswordGate() {
+    var gate = document.getElementById("password-gate");
+    if (!gate) return;
+    var locked = !!(state.account && state.account.must_change_password);
+    if (locked && !gate.open) gate.showModal();
+    if (!locked && gate.open) gate.close();
+  }
+
+  function submitPassword(form) {
+    var data = new FormData(form);
+    var next = String(data.get("next") || "");
+    var again = String(data.get("again") || "");
+    if (next !== again) {
+      toast("两次输入的新密码不一样。");
+      return;
+    }
+    send("/api/account/password", "POST", {
+      current: data.get("current") || "",
+      new: next,
+    }).then(function (ok) {
+      if (!ok) return;
+      form.reset();
+      toast("密码已换好。");
+    });
   }
 
   function openPiece(mode, spark) {
@@ -1289,6 +1319,76 @@
       loadInvites();
     }).catch(function (err) {
       if (err.message !== "请先登录") toast(err.message || "没能生成");
+    });
+  });
+
+  function renderMembers(items) {
+    var list = document.getElementById("member-list");
+    if (!list) return;
+    clear(list);
+    var others = (items || []).filter(function (item) { return !item.self; });
+    if (!others.length) {
+      list.appendChild(el("p", "hint", "还没有其他人。"));
+      return;
+    }
+    others.forEach(function (item) {
+      var card = el("article", "card");
+      var label = item.username;
+      if (item.must_change_password) label += " · 还没改临时密码";
+      card.appendChild(el("p", "hint", label));
+      var btn = el("button", "btn btn-quiet", "生成临时密码");
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        if (!window.confirm("给「" + item.username + "」生成临时密码？他现在登录着的话会退出。")) return;
+        api("/api/members/" + item.id + "/reset-password", { method: "POST" }).then(function (created) {
+          var box = document.getElementById("reset-fresh");
+          var input = document.getElementById("reset-fresh-code");
+          document.getElementById("reset-fresh-label").textContent = "交给「" + created.username + "」的临时密码。离开这个页面后就不再显示。";
+          input.value = created.password;
+          box.hidden = false;
+          input.focus();
+          input.select();
+          toast("临时密码已生成。它只显示这一次。");
+          loadMembers();
+        }).catch(function (err) {
+          if (err.message !== "请先登录") toast(err.message || "没能生成");
+        });
+      });
+      card.appendChild(btn);
+      list.appendChild(card);
+    });
+  }
+
+  function loadMembers() {
+    var panel = document.getElementById("members");
+    if (!panel) return;
+    if (!state || !state.account || !state.account.admin) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    api("/api/members").then(renderMembers).catch(function (err) {
+      if (err.message !== "请先登录") toast(err.message || "账号没有载入");
+    });
+  }
+
+  document.getElementById("password-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submitPassword(event.target);
+  });
+
+  document.getElementById("password-gate-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    submitPassword(event.target);
+  });
+
+  document.getElementById("password-gate").addEventListener("cancel", function (event) {
+    event.preventDefault();
+  });
+
+  document.getElementById("password-gate-logout").addEventListener("click", function () {
+    fetch("/api/logout", { method: "POST" }).then(function () {
+      window.location.href = "/login";
     });
   });
 
